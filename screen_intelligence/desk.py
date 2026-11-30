@@ -310,6 +310,32 @@ def paste(text):
     subprocess.run(["pbcopy"], input=old)
 
 
+MODS = {"cmd": "Command", "command": "Command", "shift": "Shift", "opt": "Alternate", "option": "Alternate",
+        "alt": "Alternate", "ctrl": "Control", "control": "Control", "fn": "SecondaryFn"}
+
+
+def hotkey(combo):
+    """Press a combo like cmd+q or ctrl+opt+left as one key event with the modifier flags set.
+    pyautogui.hotkey presses the modifiers as separate events, and macOS apps sometimes miss them (cmd+q arrived as q)."""
+    import Quartz
+    from pyautogui import _pyautogui_osx as osx
+
+    names = combo.lower().split("+")
+    mods, keys = [n for n in names if n in MODS], [n for n in names if n not in MODS]
+    if len(keys) != 1:  # a lone modifier, or something odd: leave it to pyautogui
+        return pyautogui.hotkey(*[{"cmd": "command", "opt": "option"}.get(n, n) for n in names])
+    if keys[0] not in osx.keyboardMapping:
+        raise SystemExit("unknown key: %s" % keys[0])
+    flags = 0
+    for m in mods:
+        flags |= getattr(Quartz, "kCGEventFlagMask" + MODS[m])
+    for down in (True, False):
+        event = Quartz.CGEventCreateKeyboardEvent(None, osx.keyboardMapping[keys[0]], down)
+        Quartz.CGEventSetFlags(event, flags)
+        Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+        time.sleep(0.02)
+
+
 def natural_type(text, wpm=None):
     """Type like a person at a keyboard: one character at a time, ~90-120 wpm with uneven gaps and short pauses after
     spaces and punctuation. Each character goes in as a Unicode key event, so capitals, ":" and emoji come out right
@@ -641,7 +667,7 @@ def do(command, args):
             else:
                 paste(text)
         case "key":
-            pyautogui.hotkey(*[k.replace("cmd", "command") for k in args[0].lower().split("+")])
+            hotkey(args[0])
         case "scroll":
             amount = int(args[1]) * (1 if args[0] in ("up", "right") else -1)
             (pyautogui.scroll if args[0] in ("up", "down") else pyautogui.hscroll)(amount)
