@@ -17,6 +17,7 @@ Needs Safari ▸ Develop ▸ Allow JavaScript from Apple Events (on). Cross-orig
 read this way: use `desk ui` / `desk find` for those, and for native apps.
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -92,8 +93,13 @@ def js(code):
     from Foundation import NSAppleScript
 
     literal = '"' + code.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    # DESK_JS_TAB=linkedin.com pins the target to the window whose current tab's URL contains it, so Zac can use
+    # another Safari window (a video, a search) without the commands following his focus
+    pin = os.environ.get("DESK_JS_TAB", "").replace('"', "")
+    target = (f'current tab of (first window whose URL of current tab contains "{pin}")' if pin
+              else "current tab of front window")
     script = NSAppleScript.alloc().initWithSource_(
-        f'tell application "Safari" to do JavaScript {literal} in current tab of front window')
+        f'tell application "Safari" to do JavaScript {literal} in {target}')
     result, err = script.executeAndReturnError_(None)
     if err:
         msg = str(err.get("NSAppleScriptErrorMessage", err))
