@@ -16,7 +16,9 @@ background screenshot to runtime/js-audit/ (last 50), for checking what was real
 Needs Safari ▸ Develop ▸ Allow JavaScript from Apple Events (on). Cross-origin iframes and canvas apps can't be
 read this way: use `desk ui` / `desk find` for those, and for native apps.
 """
+import atexit
 import json
+import os
 import re
 import subprocess
 import sys
@@ -63,14 +65,17 @@ if (r.bottom < 0 || r.top > innerHeight) { e.scrollIntoView({block: 'center'}); 
 const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
 if (top && !e.contains(top) && !top.contains(e))  // a dialog or overlay sits on it: a person couldn't click it
   return 'covered:' + (top.getAttribute('aria-label') || top.innerText || top.tagName).trim().slice(0, 60);
+if (window.__desk && window.__desk.obs) window.__desk.obs.disconnect();
 window.__desk = {n: 0, href: location.href, focus: document.activeElement, sy: scrollY};
 window.__desk.obs = new MutationObserver(m => window.__desk.n += m.length);
 window.__desk.obs.observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
 e.click();
 const d = window.__desk;
-return d.obs.takeRecords().length || d.href !== location.href || d.focus !== document.activeElement || d.sy !== scrollY ? 'reacted' : 'ok';
+const reacted = d.obs.takeRecords().length || d.href !== location.href || d.focus !== document.activeElement || d.sy !== scrollY;
+if (reacted) { d.obs.disconnect(); d.obs = null; }
+return reacted ? 'reacted' : 'ok';
 })()"""
-REACTED = r"""(() => { const d = window.__desk; return !d || d.n > 0 || d.href !== location.href ||
+REACTED = r"""(() => { const d = window.__desk; if (d && d.obs) { d.obs.disconnect(); d.obs = null; } return !d || d.n > 0 || d.href !== location.href ||
   d.focus !== document.activeElement || d.sy !== scrollY ? 'yes' : 'no' })()"""
 WHERE = r"""(() => { const e = document.querySelector('[data-desk="%d"]'); if (!e) return '';
 e.scrollIntoView({block: 'center', inline: 'center'}); const r = e.getBoundingClientRect();
@@ -92,8 +97,13 @@ def js(code):
     from Foundation import NSAppleScript
 
     literal = '"' + code.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    # DESK_JS_TAB=linkedin.com pins the target to the window whose current tab's URL contains it, so Zac can use
+    # another Safari window (a video, a search) without the commands following his focus
+    pin = os.environ.get("DESK_JS_TAB", "").replace("\\", "\\\\").replace('"', '\\"')
+    target = (f'current tab of (first window whose URL of current tab contains "{pin}")' if pin
+              else "current tab of front window")
     script = NSAppleScript.alloc().initWithSource_(
-        f'tell application "Safari" to do JavaScript {literal} in current tab of front window')
+        f'tell application "Safari" to do JavaScript {literal} in {target}')
     result, err = script.executeAndReturnError_(None)
     if err:
         msg = str(err.get("NSAppleScriptErrorMessage", err))
@@ -176,11 +186,28 @@ def label(n):
         return ""
 
 
+_AUDIT_PROCS = []
+
+
+def _reap_audit():
+    for p in _AUDIT_PROCS:
+        try:
+            p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+    _AUDIT_PROCS.clear()
+
+
+atexit.register(_reap_audit)
+
+
 def audit(what):
     """Screenshot what's on screen as an action happens, without waiting for it (~0s on the action's clock)."""
+    _AUDIT_PROCS[:] = [p for p in _AUDIT_PROCS if p.poll() is None]
     AUDIT.mkdir(parents=True, exist_ok=True)
     name = time.strftime("%H%M%S") + f"-{what}.jpg"
-    subprocess.Popen(["screencapture", "-x", "-t", "jpg", str(AUDIT / name)])
+    _AUDIT_PROCS.append(subprocess.Popen(["screencapture", "-x", "-t", "jpg", str(AUDIT / name)]))
     for old in sorted(AUDIT.glob("*.jpg"))[:-AUDIT_KEEP]:
         old.unlink(missing_ok=True)
 

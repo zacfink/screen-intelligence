@@ -157,7 +157,13 @@ def direct(step, allow_risky=True):
     dropdown), attach "/path/file". Returns what was done, or None. A failed attach/choose raises StepFailed."""
     m = re.fullmatch(r'open\s+"(https?://[^"]+)"', step.strip(), re.I)
     if m:  # go to a page in the app's front window, then give it a moment to load
-        subprocess.run(["osascript", "-e", f'tell application "Safari" to set URL of current tab of front window to "{m.group(1)}"'])
+        subprocess.run([
+            "osascript",
+            "-e", "on run argv",
+            "-e", 'tell application "Safari" to set URL of current tab of front window to (item 1 of argv)',
+            "-e", "end run",
+            "--", m.group(1),
+        ])
         time.sleep(2.5)
         return f"opened {m.group(1)}"
     m = re.fullmatch(r'attach\s+(?:the\s+file\s+)?"([^"]+)"', step.strip(), re.I)

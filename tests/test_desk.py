@@ -21,7 +21,9 @@ class Run(unittest.TestCase):
         from screen_intelligence import desk
 
         self.desk = desk
-        for target in (patch.object(desk, "pyautogui"), patch.object(desk.time, "sleep"), patch.object(desk, "subprocess")):
+        # hotkey posts real Quartz key events, so it has to be stubbed too or the tests type on the real screen
+        for target in (patch.object(desk, "pyautogui"), patch.object(desk, "hotkey"), patch.object(desk.time, "sleep"),
+                       patch.object(desk, "subprocess")):
             self.addCleanup(target.stop)
             setattr(self, target.attribute, target.start())
         self.pyautogui.position.return_value = (0, 0)  # glide reads where the mouse starts
@@ -34,7 +36,8 @@ class Run(unittest.TestCase):
         self.desk.do("run", ['key tab; type "https://x.ca"; key cmd+a'])
         copies = [c.kwargs["input"] for c in self.subprocess.run.call_args_list if c.args[0] == ["pbcopy"]]
         self.assertEqual(copies, [b"https://x.ca", b"old"])
-        self.assertEqual([c.args for c in self.pyautogui.hotkey.call_args_list], [("tab",), ("command", "v"), ("command", "a")])
+        self.assertEqual([c.args for c in self.hotkey.call_args_list], [("tab",), ("cmd+a",)])
+        self.pyautogui.hotkey.assert_called_once_with("command", "v")
 
     def test_type_keys_sends_real_keystrokes(self):
         self.desk.do("type", ["--keys", "September"])
@@ -65,7 +68,7 @@ class Run(unittest.TestCase):
         with patch.object(self.desk, "frame", side_effect=[before, after]), patch.object(self.desk, "load", return_value=1.0), \
                 patch.object(self.desk, "window_at", return_value=None), patch.object(self.desk, "around", return_value=before):
             self.desk.do("run", ["click 10 20; key tab"])
-        self.pyautogui.hotkey.assert_called_once_with("tab")
+        self.hotkey.assert_called_once_with("tab")
 
     def test_menu_bar_clock_ticking_is_not_a_change(self):
         from PIL import Image, ImageDraw
@@ -137,7 +140,7 @@ class Run(unittest.TestCase):
             self.desk.do("run", ["key tab; key tab; key tab"])
         self.assertIn("before step 3 of 3", str(stop.exception.code))
         self.assertIn("you moved the mouse", str(stop.exception.code))
-        self.assertEqual(self.pyautogui.hotkey.call_count, 2)  # steps 1 and 2 finished, step 3 never started
+        self.assertEqual(self.hotkey.call_count, 2)  # steps 1 and 2 finished, step 3 never started
 
 
 class Map(unittest.TestCase):

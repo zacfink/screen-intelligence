@@ -31,6 +31,7 @@ Measured with `desk demo` and `desk train` (a test page of 12 buttons, big to ti
 | One step of an agent run (`desk do`) | ~1.2 s per click, typing ~100 wpm |
 | Yes/no question about the screen (`desk see`) | ~1 s, ~10 tokens instead of a ~1,200-token screenshot |
 | The same `desk find` again within 20 s, screen unchanged | ~0.6 s instead of ~1.25 s (remembered, no Jev) |
+| Find a button with a local model, no cloud (`desk demo local`, qwen3.5:4b via Ollama, M3 Pro) | 12 of 12 hit, ~3.5 s each |
 
 Misses come with low confidence (~0.1 vs ~0.8 for hits), so `find` refuses to click under 0.6.
 
@@ -75,7 +76,7 @@ desk type [--natural] "text"         # paste, or type key by key like a person
 desk run "click #4; type hi; key return"   # several steps, stops on the first that doesn't take
 desk do "Click X, then type "hi", then press return"   # Jev drives a written plan, step by step
 desk recipe NAME key=value...        # a saved plan with blanks, e.g. recipes/quip-apply.txt
-desk demo [jev|ui]                   # scored test page of random buttons
+desk demo [jev|ui|js|local]          # scored test page of random buttons (local = Ollama, no cloud)
 desk train [N]                       # N random practice tasks on the demo page, every move scored
 ```
 
@@ -88,6 +89,9 @@ macOS only. It's set up for my machine, so expect to adjust paths:
 - Python 3.10 with `requirements.txt`.
 - Jev runs in its own Python 3.12 venv at `~/.venvs/typesafe` with `typesafe-sdk` 0.7.5+, and needs
   `TYPESAFE_API_KEY`. Images and Box are TypeSafe beta features, so desk asks for `jev-1.14.0` by name.
+- Safari page commands normally use the front window's active tab. Set `DESK_JS_TAB` to a URL substring (for
+  example `linkedin.com`) to pin `desk js` to a matching tab when other Safari windows are open. The match is
+  against the current tab URL; clear the variable to return to the front tab.
 - `bin/desk` runs it from anywhere: `ln -s "$PWD/bin/desk" ~/.local/bin/desk`, and set `DESK_PYTHON` to the Python
   that has `requirements.txt` installed. (My own launcher also shows a notification and waits 3 seconds before
   taking the mouse after 5 idle minutes; that part isn't in the repo.)

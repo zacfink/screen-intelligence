@@ -4,4 +4,20 @@
 # DESK_PYTHON picks the Python that has requirements.txt installed (default: python3).
 here=$(cd "$(dirname "$(readlink "$0" || echo "$0")")/.." && pwd)
 cd "$here" || exit 1
+
+# Before taking the mouse/keyboard after 5+ idle minutes, warn with a notification and give 3 seconds.
+# Looking (shot, ui, js read, js text) doesn't control anything, so it doesn't warn.
+case "$1 $2" in
+  shot\ *|ui\ *|find\ *|see\ *|map\ *|highlight\ *|"js read"|"js text") ;;
+  *)
+    mkdir -p runtime
+    stamp=runtime/.last-act
+    if [ -z "$(find "$stamp" -mmin -5 2>/dev/null)" ]; then
+      osascript -e 'display notification "Claude is taking the mouse and keyboard in 3 seconds. Slam the cursor into a corner to stop it." with title "Claude: controlling your screen" sound name "Ping"'
+      sleep 3
+    fi
+    touch "$stamp"
+    ;;
+esac
+
 exec "${DESK_PYTHON:-python3}" -m screen_intelligence.desk "$@"

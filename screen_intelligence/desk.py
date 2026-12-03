@@ -46,7 +46,7 @@
     desk status running|done|stopped|idle "task" ["step" [n of]]   show progress in the Claude Status menu bar app
   Demo:
     desk train [N]            N practice rounds of random tasks on the demo page, every move scored (labelled data)
-    desk demo [jev|ui] [N]    a test page of buttons in random spots; find + click each, the page scores hits and times
+    desk demo [jev|ui|local] [N]a test page of buttons in random spots; find + click each, the page scores hits and times
   Check:
     desk expect TEXT[|TEXT2] [App] [--timeout S]   stop unless a label containing TEXT shows up within S (3)
   Batch:
@@ -308,6 +308,32 @@ def paste(text):
     pyautogui.hotkey("command", "v")
     time.sleep(0.2)  # let the app read the clipboard before it's restored
     subprocess.run(["pbcopy"], input=old)
+
+
+MODS = {"cmd": "Command", "command": "Command", "shift": "Shift", "opt": "Alternate", "option": "Alternate",
+        "alt": "Alternate", "ctrl": "Control", "control": "Control", "fn": "SecondaryFn"}
+
+
+def hotkey(combo):
+    """Press a combo like cmd+q or ctrl+opt+left as one key event with the modifier flags set.
+    pyautogui.hotkey presses the modifiers as separate events, and macOS apps sometimes miss them (cmd+q arrived as q)."""
+    import Quartz
+    from pyautogui import _pyautogui_osx as osx
+
+    names = combo.lower().split("+")
+    mods, keys = [n for n in names if n in MODS], [n for n in names if n not in MODS]
+    if len(keys) != 1:  # a lone modifier, or something odd: leave it to pyautogui
+        return pyautogui.hotkey(*[{"cmd": "command", "opt": "option"}.get(n, n) for n in names])
+    if keys[0] not in osx.keyboardMapping:
+        raise SystemExit("unknown key: %s" % keys[0])
+    flags = 0
+    for m in mods:
+        flags |= getattr(Quartz, "kCGEventFlagMask" + MODS[m])
+    for down in (True, False):
+        event = Quartz.CGEventCreateKeyboardEvent(None, osx.keyboardMapping[keys[0]], down)
+        Quartz.CGEventSetFlags(event, flags)
+        Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+        time.sleep(0.02)
 
 
 def natural_type(text, wpm=None):
@@ -641,7 +667,7 @@ def do(command, args):
             else:
                 paste(text)
         case "key":
-            pyautogui.hotkey(*[k.replace("cmd", "command") for k in args[0].lower().split("+")])
+            hotkey(args[0])
         case "scroll":
             amount = int(args[1]) * (1 if args[0] in ("up", "right") else -1)
             (pyautogui.scroll if args[0] in ("up", "down") else pyautogui.hscroll)(amount)
