@@ -83,8 +83,14 @@ def open_page(seed=None):
     page(TARGETS, seed)
     # its own new window, so practice clicks can't land on a real tab behind it; the ?seed loads it fresh
     url = f"file://{PAGE}?{seed}"
-    subprocess.run(["osascript", "-e", f'tell application "Safari" to make new document with properties {{URL:"{url}"}}',
-                    "-e", 'tell application "Safari" to activate'])
+    subprocess.run([
+        "osascript",
+        "-e", "on run argv",
+        "-e", 'tell application "Safari" to make new document with properties {URL:(item 1 of argv)}',
+        "-e", 'tell application "Safari" to activate',
+        "-e", "end run",
+        url,
+    ])
     return seed
 
 
