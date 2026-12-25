@@ -11,8 +11,8 @@ desk calls it as a subprocess and gets one JSON line back.
 Images and Box are TypeSafe beta features: they need the danger-zone header and Jev 1.14 by name.
 """
 import json
+import subprocess
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -23,14 +23,13 @@ HEADERS = {"TypeSafe-Danger-Zone-Images": "true"}
 
 
 def api_key():
-    """Claude's tool shells don't read ~/.zshrc, where the key lives, so fall back to its export line."""
+    """Claude's tool shells don't read ~/.zshrc, so fall back to the Keychain item it loads."""
     if os.environ.get("TYPESAFE_API_KEY"):
         return os.environ["TYPESAFE_API_KEY"]
-    zshrc = Path.home() / ".zshrc"
-    m = re.search(r"^export TYPESAFE_API_KEY=['\"]?([^'\"\s]+)", zshrc.read_text() if zshrc.exists() else "", re.M)
-    if not m:
-        sys.exit("TYPESAFE_API_KEY isn't set (or in ~/.zshrc)")
-    return m.group(1)
+    key = subprocess.run(["security", "find-generic-password", "-s", "typesafe-api", "-w"], capture_output=True, text=True).stdout.strip()
+    if not key:
+        sys.exit("TYPESAFE_API_KEY isn't set (or in Keychain as typesafe-api)")
+    return key
 
 
 def raw(client, spec, image):
