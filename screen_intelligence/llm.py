@@ -40,7 +40,7 @@ def describe_screen(screenshot_b64):
         "Be extremely descriptive. Format your response as a bullet-point breakdown so the AI can reason based on the visual state of the computer."
     )
     response = OpenAI().responses.create(
-        model="gpt-4o",
+        model="gpt-6-luna",
         input=[{"role": "user", "content": [{"type": "input_text", "text": prompt}, image(screenshot_b64)]}],
     )
     return response.output_text
@@ -68,7 +68,7 @@ AVAILABLE ACTIONS:
 {action_list}
 
 ---"""
-    response = OpenAI().responses.parse(model="o3-mini", input=[{"role": "user", "content": prompt}], text_format=Plan)
+    response = OpenAI().responses.parse(model="gpt-6.2-sol", input=[{"role": "user", "content": prompt}], text_format=Plan)
     return response.output_parsed.steps
 
 
@@ -85,7 +85,7 @@ def check_step(before_b64, after_b64, visible_effect, conditions, mouse_x, mouse
         "to fix the next steps, so make it very in-depth: describe the entire screen, not only what changed."
     )
     response = OpenAI().responses.parse(
-        model="gpt-4o",
+        model="gpt-6-luna",
         input=[{"role": "user", "content": [{"type": "input_text", "text": prompt}, image(before_b64), image(after_b64)]}],
         text_format=StepCheck,
     )
@@ -136,5 +136,5 @@ LIST OF ACTIONS:
 {action_list}
 
 ---"""
-    response = OpenAI().responses.parse(model="o3-mini", input=[{"role": "user", "content": prompt}], text_format=Plan)
+    response = OpenAI().responses.parse(model="gpt-6.2-sol", input=[{"role": "user", "content": prompt}], text_format=Plan)
     return response.output_parsed.steps
