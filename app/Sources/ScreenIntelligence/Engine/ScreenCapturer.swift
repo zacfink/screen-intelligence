@@ -1,91 +1,36 @@
 import AppKit
-import CoreGraphics
-import Foundation
-import ImageIO
 import ScreenCaptureKit
-import UniformTypeIdentifiers
 
-struct CapturedScreen: Sendable {
-    let jpegData: Data
-    let displayWidth: CGFloat
-    let displayHeight: CGFloat
-    let imageWidth: Int
-    let imageHeight: Int
-}
-
-enum ScreenCaptureError: LocalizedError {
-    case permissionDenied
-    case noDisplayFound
-    case encodingFailed
-
-    var errorDescription: String? {
-        switch self {
-        case .permissionDenied:
-            return "Screen Recording permission is required. Enable it in System Settings and reopen Screen Intelligence."
-        case .noDisplayFound:
-            return "No active display found to capture."
-        case .encodingFailed:
-            return "Could not encode the captured screenshot."
-        }
+enum Screen {
+    /// The app the keyboard is in, asked fresh each time. Nil when it's this app.
+    static func frontApp() -> NSRunningApplication? {
+        var focused: CFTypeRef?
+        AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &focused)
+        var pid: pid_t = 0
+        if let focused { AXUIElementGetPid(focused as! AXUIElement, &pid) }
+        let app = pid > 0 ? NSRunningApplication(processIdentifier: pid) : NSWorkspace.shared.frontmostApplication
+        return app?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : app
     }
-}
 
-enum ScreenCapturer {
-    static func captureMainDisplayExcludingSelf(maxWidth: Int = 1440) async throws -> CapturedScreen {
-        guard CGPreflightScreenCaptureAccess() else {
-            throw ScreenCaptureError.permissionDenied
+    /// A picture of one app's windows, so nothing else on the screen goes to the model.
+    static func capture(_ app: NSRunningApplication?) async throws -> Data {
+        guard CGPreflightScreenCaptureAccess() else { throw ModelError("Turn on Screen Recording in Settings, then reopen the app.") }
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else {
+            throw ModelError("No screen to look at.")
         }
-
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first else {
-            throw ScreenCaptureError.noDisplayFound
-        }
-
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let excludedApps = content.applications.filter { $0.processID == ownPID }
-        let filter = SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: [])
-
-        let displayWidth = CGFloat(display.width)
-        let displayHeight = CGFloat(display.height)
-        let targetWidth = min(Int(displayWidth), maxWidth)
-        let scale = CGFloat(targetWidth) / max(displayWidth, 1)
-        let targetHeight = max(1, Int((displayHeight * scale).rounded()))
-
+        // file pickers and system questions are drawn by helpers, but belong to what's in front
+        let helpers = ["com.apple.appkit.xpc.openAndSavePanelService", "com.apple.UserNotificationCenter"]
+        let shown = content.applications.filter { $0.processID == app?.processIdentifier || helpers.contains($0.bundleIdentifier) }
         let config = SCStreamConfiguration()
-        config.width = targetWidth
-        config.height = targetHeight
+        config.width = min(display.width, 1440)
+        config.height = config.width * display.height / max(display.width, 1)
         config.showsCursor = false
-        config.scalesToFit = true
-
-        let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        guard let jpeg = encodeJPEG(cgImage: cgImage, quality: 0.78) else {
-            throw ScreenCaptureError.encodingFailed
+        let image = try await SCScreenshotManager.captureImage(
+            contentFilter: SCContentFilter(display: display, including: shown, exceptingWindows: []), configuration: config)
+        guard let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else {
+            throw ModelError("Couldn't save the picture of the screen.")
         }
-
-        return CapturedScreen(
-            jpegData: jpeg,
-            displayWidth: displayWidth,
-            displayHeight: displayHeight,
-            imageWidth: cgImage.width,
-            imageHeight: cgImage.height
-        )
-    }
-
-    private static func encodeJPEG(cgImage: CGImage, quality: CGFloat) -> Data? {
-        let data = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(
-            data,
-            UTType.jpeg.identifier as CFString,
-            1,
-            nil
-        ) else {
-            return nil
-        }
-        let options: [CFString: Any] = [
-            kCGImageDestinationLossyCompressionQuality: quality
-        ]
-        CGImageDestinationAddImage(dest, cgImage, options as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { return nil }
-        return data as Data
+        return jpeg
     }
 }

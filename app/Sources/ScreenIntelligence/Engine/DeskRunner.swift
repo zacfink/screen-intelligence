@@ -1,40 +1,69 @@
 import Foundation
 
-/// Carries out one planned step with `desk`, which finds the target, clicks or types, and checks the screen changed.
+/// Carries out one step with `desk`, which finds the target, clicks or types, and checks that it worked.
 enum DeskRunner {
     enum Outcome: Equatable {
         case done
-        case opened(String)  // an app came to the front: later steps happen there
+        case opened(String)  // an app came to the front: the next steps happen there
         case needsConfirmation
         case failed(String)
     }
 
-    static func run(step: String, app: String, confirmed: Bool) async throws -> Outcome {
-        let desk = FileManager.default.homeDirectoryForCurrentUser.path + "/.local/bin/desk"
+    private static let desk = FileManager.default.homeDirectoryForCurrentUser.path + "/.local/bin/desk"
+
+    static func run(_ step: String, in app: String, confirmed: Bool) async throws -> Outcome {
         guard FileManager.default.isExecutableFile(atPath: desk) else {
-            return .failed("desk isn't installed at ~/.local/bin/desk (see the README's Setup)")
+            throw ModelError("desk isn't installed at ~/.local/bin/desk. The README's Setup has the steps.")
         }
-        if let name = appToOpen(step) {
-            let r = try await ProcessRunner.run(desk, ["open", name])
-            let problem = (r.output + r.error).trimmingCharacters(in: .whitespacesAndNewlines)
-            return r.status == 0 && problem.isEmpty ? .opened(name) : .failed(problem.isEmpty ? "Couldn't open \(name)" : problem)
+        do {
+            if let name = appToOpen(step) {
+                let r = try await ProcessRunner.run(desk, ["open", name], timeout: 20)
+                let problem = (r.output + r.error).trimmingCharacters(in: .whitespacesAndNewlines)
+                return r.status == 0 && problem.isEmpty ? .opened(name) : .failed(problem.isEmpty ? "couldn't open \(name)" : problem)
+            }
+            if let page = pageToOpen(step) {  // a new tab, so nothing already open is replaced
+                let r = try await ProcessRunner.run("/usr/bin/open", ["-a", "Safari", page], timeout: 20)
+                guard r.status == 0 else { return .failed(r.error) }
+                try await Task.sleep(for: .seconds(2.5))
+                return .opened("Safari")
+            }
+            if isRisky(step, in: app) && !confirmed { return .needsConfirmation }
+            let r = try await ProcessRunner.run(
+                desk, ["do", step, "--one-step", "--app", app, "--steps", "4"] + (confirmed ? ["--user-confirmed"] : []), timeout: 60)
+            return parse(r.output + "\n" + r.error)
+        } catch let slow as ModelError {
+            return .failed(slow.localizedDescription)
         }
-        if isRisky(step) && !confirmed { return .needsConfirmation }
-        let r = try await ProcessRunner.run(desk, ["do", step, "--app", app, "--steps", "4"] + (confirmed ? ["--user-confirmed"] : []))
-        return parse(r.output + "\n" + r.error)
+    }
+
+    /// The window's buttons, fields and text, as lines the model can read.
+    static func elements(of app: String) async -> String {
+        let r = try? await ProcessRunner.run(desk, ["ui", app], timeout: 15)
+        return String((r?.output ?? "").prefix(6000))
     }
 
     /// `open app "Notes"` -> Notes
     static func appToOpen(_ step: String) -> String? {
-        guard let m = step.wholeMatch(of: #/(?i)\s*(?:open|launch|switch to)\s+(?:the\s+)?app\s+["“]([^"”]+)["”]\.?\s*/#) else { return nil }
+        guard let m = step.wholeMatch(of: #/(?i)\s*(?:open|launch|switch to)\s+(?:the\s+)?app\s+["“]?([^"”]+?)["”]?\.?\s*/#) else { return nil }
+        return String(m.1)
+    }
+
+    /// `open "https://example.com"` -> the address. Only web pages, never files or other apps' links.
+    static func pageToOpen(_ step: String) -> String? {
+        guard let m = step.wholeMatch(of: #/(?i)\s*(?:open|go to)\s+["“]?(https?:\/\/[^"”\s]+)["”]?\.?\s*/#) else { return nil }
         return String(m.1)
     }
 
     /// Steps that always need a yes first. desk checks again with its own model and can ask for more.
-    static func isRisky(_ step: String) -> Bool {
-        if step.contains(#/(?i)^\s*type\b/#) { return false }  // typing the word "send" sends nothing
-        return step.contains(#/(?i)\b(send|submit|delete|remove|erase|trash|empty|pay|buy|purchase|order|book|post|publish|share|confirm|apply|sign|unsubscribe|install|quit|log\s?out)\b/#)
-            || step.contains(#/(?i)\+(return|enter|backspace)\b/#)
+    static func isRisky(_ step: String, in app: String) -> Bool {
+        let typing = step.contains(#/(?i)^\s*type\b/#)
+        // a command can do anything, so nothing is typed or run in a terminal without a yes
+        if app.contains(#/(?i)^(terminal|iterm.*|warp|ghostty|kitty|alacritty|wezterm|script editor)$/#) {
+            return typing || step.contains(#/(?i)\b(return|enter)\b/#)
+        }
+        if typing { return false }  // typing the word "send" sends nothing
+        return step.contains(#/(?i)\b(send|submit|delete|remove|erase|trash|empty|discard|replace|overwrite|don.t save|pay|buy|purchase|order|checkout|book|reserve|post|publish|share|confirm|apply|agree|sign|subscribe|unsubscribe|transfer|install|uninstall|reset|quit|log\s?out|shut\s?down|restart)\b/#)
+            || step.contains(#/(?i)(\+|⌘)\s*(return|enter|backspace|delete|q|w)\b/#)
     }
 
     /// desk always exits 0 and says what happened in words: a "done:" line, or the reason it stopped.
@@ -42,20 +71,8 @@ enum DeskRunner {
         let lines = text.split(separator: "\n").map(String.init)
         if lines.contains(where: { $0.hasPrefix("done: ") }) { return .done }
         if text.contains("it looks like sending/submitting/deleting") { return .needsConfirmation }
-        let reason = lines.first { $0.contains(#/^(Stopped|Step \d|Ran out|Jev is stuck)/#) } ?? lines.last { !$0.hasPrefix(" ") }
-        return .failed(reason ?? "desk said nothing back")
-    }
-
-    static func selfTest() {
-        precondition(appToOpen("open app \"Notes\"") == "Notes")
-        precondition(appToOpen("Open the app “TextEdit”.") == "TextEdit")
-        precondition(appToOpen("open \"https://example.com\"") == nil && appToOpen("click Open") == nil)
-        precondition(isRisky("Click the Send button") && isRisky("press cmd+return") && isRisky("click \"Delete\""))
-        precondition(!isRisky("type \"please send this\"") && !isRisky("click the Search field") && !isRisky("press return"))
-        precondition(parse("1. x → clicked · 1s\ndone: 1 steps in 1 moves\nnow: Notes") == .done)
-        precondition(parse("Stopped before step 1 (x): it looks like sending/submitting/deleting (risky 0.90); that's Zac's call\nnow: Mail") == .needsConfirmation)
-        precondition(parse("Jev is stuck on step 1 (x): it needs a person\nnow: Notes\n  # done: hi") == .failed("Jev is stuck on step 1 (x): it needs a person"))
-        precondition((try? PlanParser.extractSteps(from: "```json\n{\"steps\": [\"open app \\\"Notes\\\"\"]}\n```", maxSteps: 5)) == ["open app \"Notes\""])
-        print("selftest ok")
+        let reason = lines.first { $0.contains(#/^(Stopped|Step \d|Ran out|Jev is stuck)/#) } ?? lines.last { !$0.hasPrefix(" ") } ?? "nothing happened"
+        // "Step 1 (click X) failed: why" -> "why"
+        return .failed(reason.replacing(#/^(Stopped before step \d+|Stopped at step \d+|Step \d+|Jev is stuck on step \d+) \(.*\)( failed)?: /#, with: ""))
     }
 }

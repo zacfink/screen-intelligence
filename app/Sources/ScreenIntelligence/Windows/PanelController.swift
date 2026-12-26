@@ -3,92 +3,81 @@ import SwiftUI
 
 final class FloatingPanel: NSPanel {
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
 }
 
 @MainActor
 final class PanelController {
-    let panel: FloatingPanel
+    let window: FloatingPanel
     private let state: AppState
-    private var onSubmit: (() -> Void)?
 
-    init(state: AppState, onSubmit: @escaping () -> Void) {
+    init(state: AppState) {
         self.state = state
-        self.onSubmit = onSubmit
+        window = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: PanelView.width, height: 52),
+                               styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        window.title = "Screen Intelligence"
+        window.level = .floating
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.isMovableByWindowBackground = true
+        window.hidesOnDeactivate = false
 
-        let initialRect = NSRect(x: 0, y: 0, width: 460, height: 180)
-        panel = FloatingPanel(
-            contentRect: initialRect,
-            styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.isMovableByWindowBackground = true
-        panel.hidesOnDeactivate = false
-        panel.animationBehavior = .utilityWindow
-
-        let rootView = OverlayPanelView(state: state, onSubmit: onSubmit)
-        let hosting = NSHostingView(rootView: rootView)
-        hosting.sizingOptions = []
-        panel.contentView = hosting
-
-        positionInitial()
+        let content = NSHostingView(rootView: PanelView(state: state))
+        content.sizingOptions = []
+        window.contentView = content
         state.onPanelHeight = { [weak self] in self?.fit(height: $0) }
+        place()
     }
 
-    var isVisible: Bool {
-        panel.isVisible
+    /// Upper middle of the screen the mouse is on, where Spotlight sits.
+    private func place() {
+        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        guard let area = screen?.visibleFrame else { return }
+        window.setFrameOrigin(NSPoint(x: (area.midX - window.frame.width / 2).rounded(),
+                                      y: (area.maxY - area.height * 0.14 - window.frame.height).rounded()))
     }
 
-    func positionInitial() {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let vf = screen.visibleFrame
-        let size = panel.frame.size
-        let x = vf.midX - size.width / 2
-        let y = vf.maxY - size.height - 84
-        panel.setFrameOrigin(NSPoint(x: round(x), y: round(y)))
-    }
-
-    /// Grow and shrink with the step list. The top edge stays put, so nothing jumps or gets cut off.
+    /// The top edge stays put while the panel grows and shrinks.
     private func fit(height: CGFloat) {
-        var frame = panel.frame
+        var frame = window.frame
         guard height > 0, abs(frame.height - height) > 0.5 else { return }
         frame.origin.y = frame.maxY - height
         frame.size.height = height
-        panel.setFrame(frame, display: true)
+        window.setFrame(frame, display: true)
+        window.invalidateShadow()
     }
 
     func toggle() {
-        if panel.isVisible {
-            hide()
-        } else {
-            show()
-        }
+        window.isVisible && !state.isRunning ? hide() : show()
     }
 
     func show() {
-        panel.orderFrontRegardless()
-        panel.makeKey()
-    }
-
-    /// While steps run, clicks pass through the panel, keys go to the app being used, and screenshots leave it out.
-    func setActing(_ acting: Bool) {
-        guard acting != panel.ignoresMouseEvents else { return }
-        panel.ignoresMouseEvents = acting
-        panel.sharingType = acting ? .none : .readOnly
-        if acting && panel.isVisible {
-            panel.orderOut(nil)  // the only way to give up the keyboard without activating another app
-            panel.orderFrontRegardless()
-        }
+        // moved to a screen that's gone, or never shown: start from the usual place
+        if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) }) { place() }
+        window.orderFrontRegardless()
+        guard state.phase != .acting else { return }  // the keyboard belongs to the app being used
+        window.makeKey()
+        NotificationCenter.default.post(name: .panelShown, object: nil)
     }
 
     func hide() {
-        panel.orderOut(nil)
+        window.orderOut(nil)
+        if state.phase != .idle { state.clear() }  // a request you haven't sent stays
+    }
+
+    /// While steps run, clicks pass through the panel, keys go to the app being used, and screenshots leave the panel out.
+    func phaseChanged(_ phase: Phase) {
+        let acting = phase == .acting
+        window.ignoresMouseEvents = acting
+        window.sharingType = acting ? .none : .readOnly
+        guard window.isVisible else {
+            if phase == .confirming || phase == .done || phase == .stopped { window.orderFrontRegardless() }
+            return
+        }
+        if acting && window.isKeyWindow {
+            window.orderOut(nil)  // the only way to give up the keyboard without activating another app
+            window.orderFrontRegardless()
+        }
     }
 }

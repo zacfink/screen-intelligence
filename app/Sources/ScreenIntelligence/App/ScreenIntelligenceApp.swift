@@ -6,20 +6,9 @@ enum Launcher {
     static func main() {
         let args = CommandLine.arguments
         if args.contains("--selftest") {
-            DeskRunner.selfTest()
-        } else if let i = args.firstIndex(of: "--steps"), args.count > i + 2 {
-            // ScreenIntelligence --steps "Notes" 'press cmd+n' 'type "hi"': run steps with no panel, to test the runner
-            let finished = DispatchSemaphore(value: 0)
-            Task.detached {
-                var app = args[i + 1]
-                for step in args[(i + 2)...] {
-                    let result = try? await DeskRunner.run(step: step, app: app, confirmed: false)
-                    print("\(step) -> \(result.map { "\($0)" } ?? "cancelled")")
-                    if case .opened(let name)? = result { app = name } else if result != .done { break }
-                }
-                finished.signal()
-            }
-            finished.wait()
+            CommandLineMode.finish { await SelfTest.run() }
+        } else if let i = args.firstIndex(of: "--ask"), args.count > i + 1 {
+            CommandLineMode.finish { await CommandLineMode.ask(args[i + 1]) }
         } else {
             ScreenIntelligenceApp.main()
         }
@@ -27,11 +16,14 @@ enum Launcher {
 }
 
 struct ScreenIntelligenceApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     var body: some Scene {
-        Settings {
-            SettingsView(state: appDelegate.state, permissions: appDelegate.permissions)
+        MenuBarExtra("Screen Intelligence", systemImage: "cursorarrow.rays") {
+            Button("Show or Hide") { delegate.panel?.toggle() }
+            Button("Settings…") { delegate.openSettings() }
+            Divider()
+            Button("Quit Screen Intelligence") { NSApp.terminate(nil) }
         }
     }
 }
@@ -40,189 +32,54 @@ struct ScreenIntelligenceApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let state = AppState()
     let permissions = PermissionsManager()
-
-    private var statusItem: NSStatusItem?
-    private var panelController: PanelController?
-    private var glowController = TargetGlowController()
-    private var hotkeyManager = HotkeyManager()
-    private var settingsWindow: NSWindow?
-    private var permissionsWindow: NSWindow?
+    private(set) var panel: PanelController?
+    private let hotkeys = HotkeyManager()
+    private var settings: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        let panel = PanelController(state: state)
+        self.panel = panel
 
-        setupStatusItem()
-        setupPanelAndCallbacks()
-        setupHotkeys()
+        state.onOpenSettings = { [weak self] in self?.openSettings() }
+        state.onShortcutChanged = { [weak self] in self?.hotkeys.register(shortcut: $0) }
+        state.onPhaseChanged = { [weak panel] in panel?.phaseChanged($0) }
+        hotkeys.onSummonToggle = { [weak panel] in panel?.toggle() }
+        hotkeys.onEscape = { [weak self] in self?.escape() ?? false }
+        hotkeys.start(shortcut: state.shortcut)
 
-        // Show permissions onboarding on first run if permissions are missing
-        let hasSeenOnboarding = UserDefaults.standard.bool(forKey: "si.hasSeenOnboarding")
-        if !permissions.allGranted && !hasSeenOnboarding {
-            openPermissionsWindow()
-        } else {
-            panelController?.show()
-        }
+        permissions.allGranted ? panel.show() : openSettings()
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        hotkeyManager.stop()
-        glowController.hide()
+    /// Opening the app again (Finder, Spotlight) brings the panel back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        panel?.show()
+        return false
     }
 
-    private func setupStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = item.button {
-            button.image = NSImage(systemSymbolName: "sparkles.rectangle.stack", accessibilityDescription: "Screen Intelligence")
-            button.image?.isTemplate = true
+    private func escape() -> Bool {
+        if state.isPressingEscape { return false }
+        if state.isRunning {
+            state.stop()
+            return true
         }
-
-        let menu = NSMenu()
-        menu.addItem(withTitle: "Toggle Panel", action: #selector(togglePanelAction), keyEquivalent: "")
-        menu.addItem(withTitle: "Run Scripted Demo", action: #selector(runDemoAction), keyEquivalent: "")
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Settings…", action: #selector(openSettingsAction), keyEquivalent: ",")
-        menu.addItem(withTitle: "Permissions…", action: #selector(openPermissionsAction), keyEquivalent: "")
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Screen Intelligence", action: #selector(quitAction), keyEquivalent: "q")
-
-        for menuItem in menu.items {
-            menuItem.target = self
+        if let panel, panel.window.isKeyWindow {
+            panel.hide()
+            return true
         }
-        item.menu = menu
-        self.statusItem = item
+        return false
     }
 
-    private func setupPanelAndCallbacks() {
-        let controller = PanelController(state: state) { [weak self] in
-            self?.handleSubmit()
+    func openSettings() {
+        if settings == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(state: state, permissions: permissions)))
+            window.title = "Screen Intelligence"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            settings = window
         }
-        self.panelController = controller
-
-        state.onOpenSettings = { [weak self] in
-            self?.openSettingsWindow()
-        }
-        state.onOpenPermissions = { [weak self] in
-            self?.openPermissionsWindow()
-        }
-        state.onHidePanel = { [weak self] in
-            self?.panelController?.hide()
-            if self?.state.isRunActive == false {
-                self?.glowController.hide()
-            }
-        }
-        state.onShortcutChanged = { [weak self] shortcut in
-            self?.hotkeyManager.register(shortcut: shortcut)
-        }
-        state.onPhaseChanged = { [weak self] phase in
-            if case .running = phase { self?.panelController?.setActing(true) } else { self?.panelController?.setActing(false) }
-        }
-        state.findTargetWindow = { [weak self] in
-            self?.glowController.captureFrontmostTargetWindow()
-        }
-        state.onGlowUpdated = { [weak self] target, glow in
-            self?.glowController.update(target: target, state: glow)
-        }
-    }
-
-    private func setupHotkeys() {
-        hotkeyManager.onSummonToggle = { [weak self] in
-            guard let self else { return }
-            self.panelController?.toggle()
-        }
-
-        hotkeyManager.onEscape = { [weak self] in
-            guard let self else { return false }
-            if self.state.isPressingEscape { return false }
-            if self.state.isRunActive {
-                self.state.stopRun()
-                return true
-            }
-            if let panel = self.panelController?.panel, panel.isVisible && panel.isKeyWindow {
-                self.panelController?.hide()
-                return true
-            }
-            return false
-        }
-
-        hotkeyManager.start(shortcut: state.summonShortcut)
-    }
-
-    private func handleSubmit() {
-        let target = glowController.captureFrontmostTargetWindow()
-        state.startRun(target: target)
-    }
-
-    @objc private func togglePanelAction() {
-        panelController?.toggle()
-    }
-
-    @objc private func runDemoAction() {
-        panelController?.show()
-        let target = glowController.captureFrontmostTargetWindow()
-        state.startScriptedDemoRun(target: target)
-    }
-
-    @objc private func openSettingsAction() {
-        openSettingsWindow()
-    }
-
-    @objc private func openPermissionsAction() {
-        openPermissionsWindow()
-    }
-
-    @objc private func quitAction() {
-        NSApp.terminate(nil)
-    }
-
-    func openSettingsWindow() {
-        if let existing = settingsWindow {
-            existing.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-
-        let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 470),
-            styleMask: [.titled, .closable],
-            backing: .buffered,
-            defer: false
-        )
-        win.title = "Screen Intelligence Settings"
-        win.isReleasedWhenClosed = false
-        win.center()
-        win.contentView = NSHostingView(
-            rootView: SettingsView(state: state, permissions: permissions)
-        )
-        self.settingsWindow = win
-        win.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
-    func openPermissionsWindow() {
-        if let existing = permissionsWindow {
-            existing.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-
-        let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 470, height: 340),
-            styleMask: [.titled, .closable],
-            backing: .buffered,
-            defer: false
-        )
-        win.title = "Permissions"
-        win.isReleasedWhenClosed = false
-        win.center()
-        win.contentView = NSHostingView(
-            rootView: PermissionsView(permissions: permissions) { [weak self] in
-                UserDefaults.standard.set(true, forKey: "si.hasSeenOnboarding")
-                self?.permissionsWindow?.close()
-                self?.panelController?.show()
-            }
-        )
-        self.permissionsWindow = win
-        win.makeKeyAndOrderFront(nil)
+        settings?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 }

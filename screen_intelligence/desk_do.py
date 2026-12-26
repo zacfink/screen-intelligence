@@ -153,7 +153,40 @@ def attach(path):
     return None, "the file picker is still open; the path may be wrong"
 
 
-def direct(step, allow_risky=True):
+KEY_NAMES = {"command": "cmd", "⌘": "cmd", "control": "ctrl", "⌃": "ctrl", "alt": "option", "opt": "option", "⌥": "option",
+             "⇧": "shift", "esc": "escape", "enter": "return", "page down": "pagedown", "page up": "pageup",
+             "delete": "backspace", "spacebar": "space", "+": "="}  # the Mac's Delete key is what pyautogui calls backspace
+
+
+def key_press(step):
+    """'press Command + N', 'press the down arrow 3 times' -> ('cmd+n', 1), ('down', 3); None if it isn't a key press."""
+    m = re.fullmatch(r"(?:press|hit)\s+(?:the\s+)?(.+?)(?:\s+keys?)?(?:\s+(twice|\d+\s+times))?", step.strip(" ."), re.I)
+    if not m:
+        return None
+    times = 1 if not m.group(2) else 2 if m.group(2).lower() == "twice" else int(m.group(2).split()[0])
+    name = m.group(1).lower()
+    combo = desk.KEYS.get(name) or "+".join(
+        KEY_NAMES.get(k, k) for k in (re.sub(r"\s*(arrow|key)\s*", "", p.strip()) for p in re.split(r"(?<=.)\+(?=.)", name)))
+    if times <= 30 and all(k in pyautogui.KEYBOARD_KEYS or k == "cmd" for k in combo.split("+")):
+        return combo, times
+    return None
+
+
+def scroll(way):
+    """Scroll the front window: macOS scrolls whatever is under the mouse, so put it over the middle first."""
+    from ApplicationServices import (AXUIElementCreateApplication, AXValueGetValue, kAXValueCGPointType,
+                                     kAXValueCGSizeType)
+
+    window = ax.attr(AXUIElementCreateApplication(ax.front_app().processIdentifier()), "AXFocusedWindow")
+    if window is not None:
+        _, at = AXValueGetValue(ax.attr(window, "AXPosition"), kAXValueCGPointType, None)
+        _, size = AXValueGetValue(ax.attr(window, "AXSize"), kAXValueCGSizeType, None)
+        pyautogui.moveTo(at.x + size.width / 2, at.y + size.height / 2)
+    desk.do("scroll", [way, "8"])
+    time.sleep(0.4)
+
+
+def direct(step, allow_risky=True, quick=False):
     """Steps that need no judgment run without asking Jev: type "text", press <key>, choose "Option" (in an open
     dropdown), attach "/path/file". Returns what was done, or None. A failed attach/choose raises StepFailed."""
     m = re.fullmatch(r'open\s+"(https?://[^"]+)"', step.strip(), re.I)
@@ -179,23 +212,26 @@ def direct(step, allow_risky=True):
         time.sleep(0.2)
         desk.do("key", ["return"])
         return f"chose {m.group(1)!r}"
-    m = re.fullmatch(r'type\s+(?:"([^"]*)"|“([^”]*)”)', step.strip(), re.I)
+    m = re.fullmatch(r'type\s+["“](.*)["”]', step.strip(), re.I | re.S)  # greedy: the words can have quotes in them
     if m:
-        problem = desk.type_checked(m.group(1) if m.group(1) is not None else m.group(2))
+        problem = desk.type_checked(m.group(1), quick)
         if problem:
             raise StepFailed(problem)
-        return f"typed {(m.group(1) if m.group(1) is not None else m.group(2))!r}"
-    m = re.fullmatch(r"(?:press|hit)\s+(?:the\s+)?([\w+]+)(?:\s+key)?", step.strip(), re.I)
+        return f"typed {m.group(1)!r}"
+    m = re.fullmatch(r"scroll\s+(up|down)\b.*", step.strip(), re.I)
     if m:
-        key = desk.KEYS.get(m.group(1).lower(), m.group(1).lower())
+        scroll(m.group(1).lower())
+        return f"scrolled {m.group(1).lower()}"
+    if found := key_press(step):
+        key, times = found
         if key.split("+")[-1] in ("return", "enter") and not allow_risky:
             if "+" in key:  # cmd+return sends mail, posts and messages; Jev's risk check only knows plain return
                 raise StepFailed(f"{LOOKS_RISKY}: {key} often sends")
             if not (desk.focused("AXIdentifier") == "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD" or desk.focused("AXSubrole") == "AXSearchField"):
                 return None  # return can submit a form: let Jev's risk check see it first (in a search box it only searches)
-        if all(k in pyautogui.KEYBOARD_KEYS or k == "cmd" for k in key.split("+")):
+        for _ in range(times):
             desk.do("key", [key])
-            return f"pressed {key}"
+        return f"pressed {key}" + (f" {times} times" if times > 1 else "")
     return None
 
 
@@ -311,7 +347,7 @@ def run(args):
     task = task_of(args)
     title = (flags(args, "--title") or [task[:60] + ("…" if len(task) > 60 else "")])[0]
     desk.stop_requested()  # an old Stop click doesn't count for this run
-    desk.status("running", title, "Starting", 0, len(plan(task)))
+    desk.status("running", title, "Starting", 0, 1 if "--one-step" in args else len(plan(task)))
     try:
         problem = _run(args)
     except SystemExit as e:  # desk refused (a password field)
@@ -339,7 +375,8 @@ def _run(args):
     desk.jev_start()
     screen_w, screen_h = pyautogui.size()
     history, moves, left_at = [], 0, None
-    steps = plan(task)
+    # --one-step: the task is a single step as written, so "then", ";" and quotes inside text to type stay as they are
+    steps = [task.strip()] if "--one-step" in args else plan(task)
     if confirmed and len(steps) != 1:
         return "Stopped: --user-confirmed covers one step at a time"
     for s_i, step in enumerate(steps, 1):
@@ -351,7 +388,7 @@ def _run(args):
         if only_url and not on_page(only_url):
             return f"Stopped before step {s_i} ({step}): the front tab isn't {only_url} any more"
         try:
-            did = ax.front_app().localizedName() == app_name and direct(step, allow_risky)
+            did = ax.front_app().localizedName() == app_name and direct(step, allow_risky, quick="--one-step" in args)
         except StepFailed as e:
             return f"Step {s_i} ({step}) failed: {e}"
         if did:
@@ -443,4 +480,4 @@ def _run(args):
                 time.sleep(0.15)  # a click already waited for the screen to change; keys and typing get a moment
         if len(tries) == 1 and learned:  # one move did the whole step: worth doing again from memory
             desk_moves.learn(mk, learned)
-    print(f"done: {len(plan(task))} steps in {moves} moves")
+    print(f"done: {len(steps)} steps in {moves} moves")

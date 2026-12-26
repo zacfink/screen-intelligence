@@ -1,67 +1,33 @@
 import AppKit
-import ApplicationServices
-import CoreGraphics
-import Foundation
 import Observation
 
+/// The two macOS permissions the app needs, rechecked every second while Settings is open.
 @MainActor
 @Observable
 final class PermissionsManager {
-    var hasScreenRecording: Bool = false
-    var hasAccessibility: Bool = false
+    private(set) var screenRecording = CGPreflightScreenCaptureAccess()
+    private(set) var accessibility = AXIsProcessTrusted()
+    var allGranted: Bool { screenRecording && accessibility }
 
-    private var pollTimer: Timer?
-
-    init() {
-        refresh()
-    }
-
-    var allGranted: Bool {
-        hasScreenRecording && hasAccessibility
-    }
-
-    func refresh() {
-        hasScreenRecording = CGPreflightScreenCaptureAccess()
-        hasAccessibility = AXIsProcessTrusted()
-    }
-
-    func startPolling() {
-        stopPolling()
-        refresh()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.refresh()
-            }
+    func watch() async {
+        while !Task.isCancelled {
+            screenRecording = CGPreflightScreenCaptureAccess()
+            accessibility = AXIsProcessTrusted()
+            try? await Task.sleep(for: .seconds(1))
         }
-    }
-
-    func stopPolling() {
-        pollTimer?.invalidate()
-        pollTimer = nil
     }
 
     func requestScreenRecording() {
         CGRequestScreenCaptureAccess()
-        openScreenRecordingSettings()
-        refresh()
+        open("Privacy_ScreenCapture")
     }
 
     func requestAccessibility() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-        openAccessibilitySettings()
-        refresh()
+        _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+        open("Privacy_Accessibility")
     }
 
-    func openScreenRecordingSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    func openAccessibilitySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
+    private func open(_ pane: String) {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
     }
 }

@@ -5,193 +5,111 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var state: AppState
     var permissions: PermissionsManager
-
-    @State private var apiKeyInput: String = ""
-    @State private var keySavedNotice: String?
-    @State private var isRecordingHotkey: Bool = false
-    @State private var recorderMonitor: Any?
+    @State private var key = ""
+    @State private var savedKey: String?
+    @State private var recording = false
+    @State private var monitor: Any?
 
     var body: some View {
         Form {
-            Section("Model & API Key") {
-                Picker("Provider", selection: $state.provider) {
-                    ForEach(ModelProviderKind.allCases) { kind in
-                        Text(kind.displayName).tag(kind)
-                    }
-                }
-
-                if state.provider == .signedInCLI {
-                    Picker("Account / CLI", selection: $state.modelName) {
-                        Text("gem (Gemini 4 Hydrogen, Google AI Pro)").tag("gem")
-                        Text("gemp (Gemini 4 Neon, Google AI Pro)").tag("gemp")
-                        Text("claude (Claude Code, signed in)").tag("claude")
-                        Text("codex (OpenAI Codex, signed in)").tag("codex")
-                        Text("ollama:qwen3.5:4b (Local, free & private)").tag("ollama:qwen3.5:4b")
-                    }
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                        Text("Uses your existing signed-in CLI on this Mac. No API key needed.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    if state.provider == .openAICompatible {
-                        TextField("Base URL", text: $state.customBaseURL, prompt: Text("http://localhost:11434/v1"))
-                            .textFieldStyle(.roundedBorder)
-                    }
-
-                    HStack {
-                        TextField("Model", text: $state.modelName)
-                            .textFieldStyle(.roundedBorder)
-                        Menu("Presets") {
-                            ForEach(state.provider.suggestedModels, id: \.self) { m in
-                                Button(m) { state.modelName = m }
-                            }
-                        }
-                        .frame(width: 90)
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            SecureField("Paste API key (stored in macOS Keychain)", text: $apiKeyInput)
-                                .textFieldStyle(.roundedBorder)
-                            Button("Save") {
-                                state.saveAPIKey(apiKeyInput)
-                                apiKeyInput = ""
-                                keySavedNotice = state.keyLast4 != nil ? "Saved in Keychain (••••\(state.keyLast4!))" : "Key removed"
-                            }
-                            .disabled(apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                            if state.keyLast4 != nil {
-                                Button("Clear", role: .destructive) {
-                                    state.clearAPIKey()
-                                    keySavedNotice = "Removed from Keychain"
-                                }
-                            }
-                        }
-
-                        HStack(spacing: 6) {
-                            Image(systemName: state.keyLast4 != nil ? "lock.fill" : "lock.open")
-                                .font(.caption)
-                                .foregroundStyle(state.keyLast4 != nil ? .green : .secondary)
-                            if let notice = keySavedNotice {
-                                Text(notice)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            } else if let last4 = state.keyLast4 {
-                                Text("Key stored in Keychain: ••••\(last4) (never written to disk)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                Text("No key saved for \(state.provider.displayName) yet.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
+            Section {
+                permission("Screen Recording", permissions.screenRecording, "To see the app you're using.", permissions.requestScreenRecording)
+                permission("Accessibility", permissions.accessibility, "To click and type. On macOS 27, press + in the list and pick Screen Intelligence.",
+                           permissions.requestAccessibility)
+            } header: {
+                Text("Permissions")
             }
 
-            Section("Shortcut & Safety") {
-                HStack {
-                    Text("Summon shortcut")
-                    Spacer()
-                    HStack(spacing: 4) {
-                        ForEach(state.summonShortcut.keycaps, id: \.self) { cap in
-                            Text(cap)
-                                .font(.system(size: 12, weight: .semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3)
-                                .background(RoundedRectangle(cornerRadius: 5).fill(.quaternary))
-                        }
-                    }
-                    Button(isRecordingHotkey ? "Press keys…" : "Change") {
-                        toggleHotkeyRecorder()
-                    }
-                    Button("Reset") {
-                        stopHotkeyRecorder()
-                        state.summonShortcut = .defaultSummon
+            Section {
+                Picker("Use", selection: $state.provider) {
+                    ForEach(ModelProvider.allCases) { Text($0.name).tag($0) }
+                }
+                if state.provider == .openAICompatible {
+                    TextField("Address", text: $state.baseURL, prompt: Text("http://localhost:11434/v1"))
+                    TextField("Model", text: $state.model)
+                } else {
+                    Picker("Model", selection: $state.model) {
+                        ForEach(state.provider.models, id: \.self) { Text(ModelProvider.label(for: $0)).tag($0) }
+                        if !state.provider.models.contains(state.model) { Text(state.model).tag(state.model) }
                     }
                 }
-
-                Stepper("Max steps per run: \(state.maxSteps)", value: $state.maxSteps, in: 3...50)
-
-                Text("Escape cancels any active run immediately from anywhere on your Mac.")
-                    .font(.caption)
+                if state.provider.needsKey { keyRow }
+            } header: {
+                Text("Model")
+            } footer: {
+                Text("The model gets your request and a picture of the app you're using, not the rest of the screen. Finding what to click uses Jev, which sees the whole screen.")
                     .foregroundStyle(.secondary)
             }
 
-            Section("macOS Permissions") {
-                permissionRow(
-                    title: "Screen Recording",
-                    granted: permissions.hasScreenRecording,
-                    actionTitle: "Open Settings"
-                ) {
-                    permissions.requestScreenRecording()
+            Section {
+                LabeledContent("Shortcut") {
+                    Text(state.shortcut.keycaps.joined(separator: " ")).foregroundStyle(.secondary)
+                    Button(recording ? "Press Keys…" : "Change") { toggleHotkeyRecorder() }
                 }
-
-                permissionRow(
-                    title: "Accessibility",
-                    granted: permissions.hasAccessibility,
-                    actionTitle: "Open Settings"
-                ) {
-                    permissions.requestAccessibility()
-                }
+                Stepper("Stop after \(state.maxSteps) steps", value: $state.maxSteps, in: 5...100, step: 5)
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 470)
-        .onAppear {
-            permissions.startPolling()
-        }
-        .onDisappear {
-            permissions.stopPolling()
-            stopHotkeyRecorder()
+        .frame(width: 460)
+        .fixedSize(horizontal: false, vertical: true)
+        .task { await permissions.watch() }
+        .task(id: state.provider) { savedKey = KeychainStore.last4(for: state.provider.keychainAccount) }
+        .onDisappear { stopHotkeyRecorder() }
+    }
+
+    private func permission(_ name: String, _ on: Bool, _ why: String, _ ask: @escaping () -> Void) -> some View {
+        LabeledContent {
+            if on {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("On")
+            } else {
+                Button("Turn On…", action: ask)
+            }
+        } label: {
+            Text(name)
+            if !on { Text(why) }
         }
     }
 
-    private func permissionRow(title: String, granted: Bool, actionTitle: String, action: @escaping () -> Void) -> some View {
+    private var keyRow: some View {
         HStack {
-            Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(granted ? .green : .orange)
-            Text(title)
-            Spacer()
-            Text(granted ? "Granted" : "Required")
-                .font(.caption)
-                .foregroundStyle(granted ? .green : .secondary)
-            if !granted {
-                Button(actionTitle, action: action)
+            SecureField("Key", text: $key, prompt: Text(savedKey.map { "Saved, ends in \($0)" } ?? "Paste it here"))
+            Button("Save") {
+                _ = KeychainStore.save(key: key, for: state.provider.keychainAccount)
+                key = ""
+                savedKey = KeychainStore.last4(for: state.provider.keychainAccount)
+            }
+            .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if savedKey != nil {
+                Button("Remove") {
+                    KeychainStore.delete(for: state.provider.keychainAccount)
+                    savedKey = nil
+                }
             }
         }
     }
 
     private func toggleHotkeyRecorder() {
-        if isRecordingHotkey {
+        if recording {
             stopHotkeyRecorder()
             return
         }
-        isRecordingHotkey = true
-        recorderMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        recording = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if event.keyCode == UInt16(kVK_Escape) {
                 stopHotkeyRecorder()
                 return nil
             }
             let mods = HotkeyShortcut.carbonModifiers(from: event.modifierFlags)
-            guard mods != 0 else { return nil }
-            state.summonShortcut = HotkeyShortcut(keyCode: UInt32(event.keyCode), modifiers: mods)
+            guard mods & ~UInt32(shiftKey) != 0 else { return nil }  // shift alone would swallow normal typing
+            state.shortcut = HotkeyShortcut(keyCode: UInt32(event.keyCode), modifiers: mods)
             stopHotkeyRecorder()
             return nil
         }
     }
 
     private func stopHotkeyRecorder() {
-        isRecordingHotkey = false
-        if let monitor = recorderMonitor {
-            NSEvent.removeMonitor(monitor)
-            recorderMonitor = nil
-        }
+        recording = false
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
     }
 }

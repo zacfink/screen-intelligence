@@ -2,6 +2,50 @@ import AppKit
 import Carbon
 import Foundation
 
+struct HotkeyShortcut: Equatable, Codable {
+    var keyCode: UInt32
+    var modifiers: UInt32 // Carbon modifier flags (controlKey, optionKey, cmdKey, shiftKey)
+
+    static let defaultSummon = HotkeyShortcut(
+        keyCode: UInt32(kVK_Space),
+        modifiers: UInt32(controlKey | optionKey)
+    )
+
+    var keycaps: [String] {
+        var caps: [String] = []
+        if modifiers & UInt32(controlKey) != 0 { caps.append("⌃") }
+        if modifiers & UInt32(optionKey) != 0 { caps.append("⌥") }
+        if modifiers & UInt32(shiftKey) != 0 { caps.append("⇧") }
+        if modifiers & UInt32(cmdKey) != 0 { caps.append("⌘") }
+        caps.append(Self.keyName(for: keyCode))
+        return caps
+    }
+
+    static func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
+        var result: UInt32 = 0
+        if flags.contains(.control) { result |= UInt32(controlKey) }
+        if flags.contains(.option) { result |= UInt32(optionKey) }
+        if flags.contains(.shift) { result |= UInt32(shiftKey) }
+        if flags.contains(.command) { result |= UInt32(cmdKey) }
+        return result
+    }
+
+    static func keyName(for keyCode: UInt32) -> String {
+        let named = [kVK_Space: "Space", kVK_Return: "Return", kVK_Tab: "Tab", kVK_Escape: "Esc"]
+        if let name = named[Int(keyCode)] { return name }
+        // ask the keyboard layout what the key prints, so other layouts read right too
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return "Key \(keyCode)" }
+        let layout = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+        var dead: UInt32 = 0, length = 0, chars = [UniChar](repeating: 0, count: 4)
+        layout.withUnsafeBytes {
+            _ = UCKeyTranslate($0.bindMemory(to: UCKeyboardLayout.self).baseAddress!, UInt16(keyCode), UInt16(kUCKeyActionDisplay), 0,
+                               UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &length, &chars)
+        }
+        return length > 0 ? String(utf16CodeUnits: chars, count: length).uppercased() : "Key \(keyCode)"
+    }
+}
+
 @MainActor
 final class HotkeyManager {
     private var hotKeyRef: EventHotKeyRef?

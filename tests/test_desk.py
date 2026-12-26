@@ -32,12 +32,25 @@ class Run(unittest.TestCase):
         self.assertEqual(self.desk.steps('click #78; type "a; b"; key tab'), [["click", "#78"], ["type", "a; b"], ["key", "tab"]])
 
     def test_type_pastes_and_restores_the_clipboard(self):
-        self.subprocess.run.return_value.stdout = b"old"
-        self.desk.do("run", ['key tab; type "https://x.ca"; key cmd+a'])
-        copies = [c.kwargs["input"] for c in self.subprocess.run.call_args_list if c.args[0] == ["pbcopy"]]
-        self.assertEqual(copies, [b"https://x.ca", b"old"])
-        self.assertEqual([c.args for c in self.hotkey.call_args_list], [("tab",), ("cmd+a",)])
-        self.pyautogui.hotkey.assert_called_once_with("command", "v")
+        from unittest.mock import MagicMock, patch
+
+        from screen_intelligence import desk
+
+        board, new = MagicMock(), MagicMock()
+        image = MagicMock()
+        image.types.return_value = ["public.png"]
+        board.pasteboardItems.return_value = [image]
+        board.changeCount.side_effect = [5, 5, 7, 8]
+        appkit = MagicMock()
+        appkit.NSPasteboard.generalPasteboard.return_value = board
+        appkit.NSPasteboardItem.alloc.return_value.init.return_value = new
+        with patch.dict("sys.modules", AppKit=appkit), patch.object(desk, "hotkey") as keys, \
+                patch.object(desk.time, "sleep"), patch.object(desk, "password_focused", return_value=False):
+            desk.paste("a: B")
+            keys.assert_called_once_with("cmd+v")
+            board.writeObjects_.assert_called_once_with([new])  # the image is back
+            desk.paste("a: B")  # something else was copied while it pasted: that stays
+            board.writeObjects_.assert_called_once()
 
     def test_type_keys_sends_real_keystrokes(self):
         self.desk.do("type", ["--keys", "September"])
@@ -268,6 +281,46 @@ class Do(unittest.TestCase):
             desk.natural_type("wt")
             self.assertEqual([bool(f) for f in sent], [False] * 4)
 
+    def test_steps_the_way_models_write_them(self):
+        from unittest.mock import patch
+
+        from screen_intelligence import desk, desk_do
+
+        for step, keys in (("press Command + N", ("cmd+n", 1)), ("press ⌘+⇧+t", ("cmd+shift+t", 1)), ("Press cmd+,", ("cmd+,", 1)),
+                           ("press the down arrow 3 times", ("down", 3)), ("press page down", ("pagedown", 1)),
+                           ("press tab twice", ("tab", 2)), ("press Enter.", ("return", 1)), ("press Delete", ("backspace", 1)),
+                           ("press cmd++", ("cmd+=", 1)), ("press the Save button", None), ("press down 900 times", None)):
+            self.assertEqual(desk_do.key_press(step), keys, step)
+        with patch.object(desk, "type_checked", return_value=None) as typed:
+            desk_do.direct('type "She said "go; then stop" twice"')
+            desk_do.direct('type "one\ntwo"')
+        self.assertEqual([c.args[0] for c in typed.call_args_list], ['She said "go; then stop" twice', "one\ntwo"])
+
+    def test_one_step_is_not_split(self):
+        from unittest.mock import patch
+
+        from screen_intelligence import desk, desk_do
+
+        with patch.object(desk, "do"), patch.object(desk, "jev_start"), patch.object(desk_do.ax, "front_app") as app, \
+                patch.object(desk, "stop_requested", return_value=False), patch.object(desk, "status"), \
+                patch.object(desk, "type_checked", return_value=None) as typed:
+            app.return_value.localizedName.return_value = "Notes"
+            desk_do._run(['type "a "b" c; d then e"', "--app", "Notes", "--one-step"])
+        typed.assert_called_once_with('a "b" c; d then e', True)
+
+    def test_quick_typing_pastes_long_text(self):
+        from unittest.mock import patch
+
+        from screen_intelligence import desk
+
+        with patch.object(desk, "focused", return_value=None), patch.object(desk.time, "sleep"), patch.object(desk, "do"), \
+                patch.object(desk, "paste") as pasted, patch.object(desk, "natural_type") as typed:
+            desk.type_checked("short", quick=True)
+            desk.type_checked("a\nb", quick=True)
+            desk.type_checked("a\nb")
+        pasted.assert_called_once_with("a\nb")
+        self.assertEqual([c.args[0] for c in typed.call_args_list], ["short", "a", "b"])
+
     def test_a_confirmation_covers_one_step_only(self):
         from unittest.mock import patch
 
@@ -286,7 +339,7 @@ class Do(unittest.TestCase):
             self.assertEqual(desk_do.direct('type "hi there"'), "typed 'hi there'")
             self.assertEqual(desk_do.direct("press return"), "pressed return")
             self.assertIsNone(desk_do.direct("click the Save button"))
-        typed.assert_called_once_with("hi there")
+        typed.assert_called_once_with("hi there", False)
         do.assert_called_once_with("key", ["return"])
 
 

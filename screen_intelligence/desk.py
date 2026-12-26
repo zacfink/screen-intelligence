@@ -318,16 +318,22 @@ def password_focused():
     return focused("AXSubrole") == "AXSecureTextField"
 
 
-def type_checked(text):
+def type_checked(text, quick=False):
     """Type, then check it arrived. Returns a problem or None. A window opened a moment ago (cmd+n) isn't ready for
     keys yet and they vanish, so this waits up to 2s for a text field first. Apps that don't show their text to
-    Accessibility can't be checked, so those pass."""
+    Accessibility can't be checked, so those pass. quick (the Mac app): paste anything long instead of typing like a person."""
     for _ in range(20):
         if focused("AXRole") in ("AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"):
             break
         time.sleep(0.1)
     before = focused("AXValue")
-    natural_type(text)
+    if quick and (len(text) > 25 or "\n" in text):
+        paste(text)
+    else:
+        for i, line in enumerate(text.split("\n")):
+            if i:
+                do("key", ["shift+return"])  # a new line; plain return would send in a chat app
+            natural_type(line, 400 if quick else None)
     time.sleep(0.2)
     after = focused("AXValue")
     if isinstance(after, str) and text not in after and (before == after or not after):
@@ -341,12 +347,29 @@ NO_PASSWORDS = "a password field has the cursor, and desk never types into those
 def paste(text):
     if password_focused():
         sys.exit(NO_PASSWORDS)
-    # typing drops Shift now and then (":" came out as ";"), so text goes through the clipboard
-    old = subprocess.run(["pbpaste"], capture_output=True).stdout
-    subprocess.run(["pbcopy"], input=text.encode())
-    pyautogui.hotkey("command", "v")
-    time.sleep(0.2)  # let the app read the clipboard before it's restored
-    subprocess.run(["pbcopy"], input=old)
+    # typing drops Shift now and then (":" came out as ";"), so text goes through the clipboard. Whatever was copied
+    # before (text, images, files) goes back after; the marker asks clipboard managers not to keep ours.
+    from AppKit import NSPasteboard, NSPasteboardItem
+
+    board = NSPasteboard.generalPasteboard()
+    old = []
+    for item in board.pasteboardItems() or []:
+        copy = NSPasteboardItem.alloc().init()
+        for kind in item.types():
+            data = item.dataForType_(kind)
+            if data is not None:
+                copy.setData_forType_(data, kind)
+        old.append(copy)
+    board.clearContents()
+    board.setString_forType_(text, "public.utf8-plain-text")
+    board.setString_forType_("", "org.nspasteboard.TransientType")
+    ours = board.changeCount()
+    hotkey("cmd+v")
+    time.sleep(0.3)  # let the app read the clipboard before it's restored
+    if board.changeCount() == ours:  # nobody copied anything in the meantime
+        board.clearContents()
+        if old:
+            board.writeObjects_(old)
 
 
 MODS = {"cmd": "Command", "command": "Command", "shift": "Shift", "opt": "Alternate", "option": "Alternate",
