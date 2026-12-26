@@ -145,9 +145,10 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 480, height: 470)
         .onAppear {
-            permissions.refresh()
+            permissions.startPolling()
         }
         .onDisappear {
+            permissions.stopPolling()
             stopHotkeyRecorder()
         }
     }

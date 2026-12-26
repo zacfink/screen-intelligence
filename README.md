@@ -111,7 +111,8 @@ and writes the steps, then the app does them one at a time with `desk do`.
 
 - Steps that look like sending, deleting or paying wait for you to press **Do it**. Each yes covers one step.
 - Escape stops the run. Nothing is typed into password fields.
-- It needs `~/.local/bin/desk` (see Setup) and its own Screen Recording and Accessibility permissions.
+- It needs `~/.local/bin/desk` (see Setup) and its own Screen Recording and Accessibility permissions. On macOS 27, Accessibility is under Privacy &
+  Security > System & App Protection Override: press +, then pick the app.
 - The screenshot goes to whichever model you pick. Pick an `ollama:` one to keep it on your Mac. Finding things to click
   still goes through Jev, as in `desk do`.
 

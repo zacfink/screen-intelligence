@@ -293,14 +293,11 @@ final class AppState {
                 switch try await DeskRunner.run(step: label, app: app, confirmed: confirmed) {
                 case .done:
                     steps[i].status = .done
+                    glowFrontWindow(app)
                 case .opened(let name):
                     app = name
                     steps[i].status = .done
-                    if let window = findTargetWindow?() {
-                        targetWindow = window
-                        glowState = .working(appName: name)
-                        onGlowUpdated?(window, glowState)
-                    }
+                    glowFrontWindow(app)
                 case .needsConfirmation where !confirmed:
                     confirmed = await askToConfirm(label)
                     try Task.checkCancellation()
@@ -322,6 +319,14 @@ final class AppState {
         actionText = "\(steps.count) steps in \(app)."
         glowState = .done(appName: app)
         onGlowUpdated?(targetWindow, glowState)
+    }
+
+    /// After every step: a new window can take a moment to appear, and steps can move to another one.
+    private func glowFrontWindow(_ app: String) {
+        guard let window = findTargetWindow?() else { return }
+        targetWindow = window
+        glowState = .working(appName: app)
+        onGlowUpdated?(window, glowState)
     }
 
     private func fail(step i: Int, _ reason: String) {
