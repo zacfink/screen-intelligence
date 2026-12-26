@@ -301,7 +301,46 @@ def click(x, y, kind):
     return False
 
 
+def focused(name):
+    """An attribute of whatever has the keyboard cursor, or None (nothing has it, or the app doesn't say)."""
+    try:
+        from ApplicationServices import AXUIElementCreateApplication
+
+        from . import ax  # ask the front app: the system-wide element often answers nothing in Safari
+        field = ax.attr(AXUIElementCreateApplication(ax.front_app().processIdentifier()), "AXFocusedUIElement")
+        return None if field is None else ax.attr(field, name)
+    except Exception:  # no Accessibility permission: nothing can be typed either
+        return None
+
+
+def password_focused():
+    """Is the cursor in a password field? Text never goes into one, whoever asks."""
+    return focused("AXSubrole") == "AXSecureTextField"
+
+
+def type_checked(text):
+    """Type, then check it arrived. Returns a problem or None. A window opened a moment ago (cmd+n) isn't ready for
+    keys yet and they vanish, so this waits up to 2s for a text field first. Apps that don't show their text to
+    Accessibility can't be checked, so those pass."""
+    for _ in range(20):
+        if focused("AXRole") in ("AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"):
+            break
+        time.sleep(0.1)
+    before = focused("AXValue")
+    natural_type(text)
+    time.sleep(0.2)
+    after = focused("AXValue")
+    if isinstance(after, str) and text not in after and (before == after or not after):
+        return "typed it, but the text didn't show up"
+    return None
+
+
+NO_PASSWORDS = "a password field has the cursor, and desk never types into those"
+
+
 def paste(text):
+    if password_focused():
+        sys.exit(NO_PASSWORDS)
     # typing drops Shift now and then (":" came out as ";"), so text goes through the clipboard
     old = subprocess.run(["pbpaste"], capture_output=True).stdout
     subprocess.run(["pbcopy"], input=text.encode())
@@ -331,7 +370,9 @@ def hotkey(combo):
         flags |= getattr(Quartz, "kCGEventFlagMask" + MODS[m])
     for down in (True, False):
         event = Quartz.CGEventCreateKeyboardEvent(None, osx.keyboardMapping[keys[0]], down)
-        Quartz.CGEventSetFlags(event, flags)
+        # the release carries no modifiers: with them, macOS kept cmd "held" and the next typed words ran as shortcuts
+        # (2026-12-25: typing "weather" after cmd+t closed and opened Safari tabs)
+        Quartz.CGEventSetFlags(event, flags if down else 0)
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
         time.sleep(0.02)
 
@@ -344,10 +385,13 @@ def natural_type(text, wpm=None):
 
     import Quartz
 
+    if password_focused():
+        sys.exit(NO_PASSWORDS)
     gap = 60 / ((wpm or random.uniform(90, 120)) * 5)  # seconds per character at that speed (a word is 5 characters)
     for ch in text:
         for down in (True, False):
             event = Quartz.CGEventCreateKeyboardEvent(None, 0, down)
+            Quartz.CGEventSetFlags(event, 0)  # plain letters, whatever modifier macOS thinks is held
             Quartz.CGEventKeyboardSetUnicodeString(event, len(ch.encode("utf-16-le")) // 2, ch)
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
             time.sleep(random.uniform(0.008, 0.02) if down else 0)  # key held a moment

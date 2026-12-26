@@ -21,6 +21,7 @@ import pyautogui
 from . import RUNTIME, ax, desk, desk_moves, desk_senses
 
 DONE_AT = 0.6  # Noul "has this step been done?" above this moves on to the next step
+LOOKS_RISKY = "it looks like sending/submitting/deleting"  # the Mac app looks for these words to ask Zac
 RISKY_AT = 0.5  # Noul "would the next move send/submit/delete/pay?" above this hands back
 DISAGREE = 120  # screen points between the chosen label and where Jev points before the pointing wins
 MAX_ELEMENTS = 60  # labelled clickables offered per step; more crowds the choice
@@ -180,13 +181,18 @@ def direct(step, allow_risky=True):
         return f"chose {m.group(1)!r}"
     m = re.fullmatch(r'type\s+(?:"([^"]*)"|“([^”]*)”)', step.strip(), re.I)
     if m:
-        desk.natural_type(m.group(1) if m.group(1) is not None else m.group(2))
+        problem = desk.type_checked(m.group(1) if m.group(1) is not None else m.group(2))
+        if problem:
+            raise StepFailed(problem)
         return f"typed {(m.group(1) if m.group(1) is not None else m.group(2))!r}"
     m = re.fullmatch(r"(?:press|hit)\s+(?:the\s+)?([\w+]+)(?:\s+key)?", step.strip(), re.I)
     if m:
         key = desk.KEYS.get(m.group(1).lower(), m.group(1).lower())
-        if key in ("return", "enter") and not allow_risky:
-            return None  # return can submit a form: let Jev's risk check see it first
+        if key.split("+")[-1] in ("return", "enter") and not allow_risky:
+            if "+" in key:  # cmd+return sends mail, posts and messages; Jev's risk check only knows plain return
+                raise StepFailed(f"{LOOKS_RISKY}: {key} often sends")
+            if not (desk.focused("AXIdentifier") == "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD" or desk.focused("AXSubrole") == "AXSearchField"):
+                return None  # return can submit a form: let Jev's risk check see it first (in a search box it only searches)
         if all(k in pyautogui.KEYBOARD_KEYS or k == "cmd" for k in key.split("+")):
             desk.do("key", [key])
             return f"pressed {key}"
@@ -306,7 +312,10 @@ def run(args):
     title = (flags(args, "--title") or [task[:60] + ("…" if len(task) > 60 else "")])[0]
     desk.stop_requested()  # an old Stop click doesn't count for this run
     desk.status("running", title, "Starting", 0, len(plan(task)))
-    problem = _run(args)
+    try:
+        problem = _run(args)
+    except SystemExit as e:  # desk refused (a password field)
+        problem = f"Stopped: {e}"
     desk.status("stopped" if problem else "done", title, problem or "All steps done")
     if problem:
         print(problem)
@@ -319,7 +328,10 @@ def _run(args):
     app_name = (flags(args, "--app") or ["Safari"])[0]
     texts = flags(args, "--type")
     budget = int((flags(args, "--steps") or [15])[0])
-    allow_risky = "--allow-risky" in args  # lets planned return/submit keys through; risky clicks still stop
+    # --user-confirmed: the Mac app passes this after a person pressed "Do it" for this exact step. One step only, so a
+    # yes to one thing never covers the next. Not for agents: they ask in chat and leave the click to the person.
+    confirmed = "--user-confirmed" in args
+    allow_risky = confirmed or "--allow-risky" in args  # lets planned return/submit keys through; risky clicks still stop
     # --only-url PREFIX: every step first checks Safari's front tab is still that page. desk train uses it so practice
     # can't touch a real site (2026-10-17 it clicked "Cancel Application" on MyCareer when the demo didn't load)
     only_url = (flags(args, "--only-url") or [None])[0]
@@ -328,6 +340,8 @@ def _run(args):
     screen_w, screen_h = pyautogui.size()
     history, moves, left_at = [], 0, None
     steps = plan(task)
+    if confirmed and len(steps) != 1:
+        return "Stopped: --user-confirmed covers one step at a time"
     for s_i, step in enumerate(steps, 1):
         tries, dead_clicks = [], 0
         t0 = time.time()
@@ -379,8 +393,8 @@ def _run(args):
                 return f"Jev is stuck on step {s_i} ({step}): it needs a person, or nothing on screen does it"
             # --allow-risky only lets a planned return/submit key through; a risky-looking click always stops
             # (on an already-submitted posting the button near "Apply" is "Cancel Application")
-            if a["risky"] >= RISKY_AT and (move.startswith("click") or (move == "key submit" and not allow_risky)):
-                return f"Stopped before step {s_i} ({step}): it looks like sending/submitting/deleting (risky {a['risky']:.2f}); that's Zac's call"
+            if a["risky"] >= RISKY_AT and not confirmed and (move.startswith("click") or (move == "key submit" and not allow_risky)):
+                return f"Stopped before step {s_i} ({step}): {LOOKS_RISKY} (risky {a['risky']:.2f}); that's Zac's call"
             e = found[int(a["element"]["choice"][1:]) - 1] if "element" in a else None
             b = a["point"]["box"]
             px, py = (b["left"] + b["right"]) / 2 * screen_w, (b["top"] + b["bottom"]) / 2 * screen_h

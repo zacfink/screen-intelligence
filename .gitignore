@@ -12,3 +12,7 @@ runtime/
 
 # macOS
 .DS_Store
+
+# Mac app build output
+app/.build/
+app/.claude/

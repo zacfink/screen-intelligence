@@ -201,12 +201,88 @@ class Do(unittest.TestCase):
                          ["Click search", 'type "rain; then sun"', "press return"])
         self.assertEqual(quoted('type "weather in Kingston" but don\'t'), ["weather in Kingston"])
 
+    def test_cmd_return_needs_a_yes(self):
+        from unittest.mock import patch
+
+        from screen_intelligence import desk, desk_do
+
+        with patch.object(desk, "do") as do:
+            with self.assertRaises(desk_do.StepFailed) as why:
+                desk_do.direct("press cmd+return", allow_risky=False)
+            self.assertIn(desk_do.LOOKS_RISKY, str(why.exception))
+            do.assert_not_called()
+            desk_do.direct("press cmd+return", allow_risky=True)
+            do.assert_called_once_with("key", ["cmd+return"])
+
+    def test_return_is_free_in_a_search_box_only(self):
+        from unittest.mock import patch
+
+        from screen_intelligence import desk, desk_do
+
+        for focus, went in (("AXSearchField", "pressed return"), ("AXStandardTextField", None), (None, None)):
+            with patch.object(desk, "do"), patch.object(desk, "focused", side_effect=lambda n: focus if n == "AXSubrole" else None):
+                self.assertEqual(desk_do.direct("press return", allow_risky=False), went)
+
+    def test_nothing_is_typed_into_a_password_field(self):
+        from unittest.mock import patch
+
+        from screen_intelligence import desk
+
+        with patch.object(desk, "password_focused", return_value=True), patch.object(desk, "subprocess") as sub:
+            for type_it in (desk.paste, desk.natural_type):
+                with self.assertRaises(SystemExit):
+                    type_it("hunter2")
+            sub.run.assert_not_called()
+
+    def test_typing_that_never_arrives_is_a_failure(self):
+        from unittest.mock import patch
+
+        from screen_intelligence import desk
+
+        def run(before, after):
+            values = iter([before, after])
+            with patch.object(desk, "natural_type"), patch.object(desk.time, "sleep"), \
+                    patch.object(desk, "focused", side_effect=lambda n: "AXTextArea" if n == "AXRole" else next(values)):
+                return desk.type_checked("hi")
+
+        self.assertIn("didn't show up", run("", ""))
+        self.assertIsNone(run("", "hi"))
+        self.assertIsNone(run("hi", "hi"))  # typed over the same words
+        self.assertIn("didn't show up", run("other", "other"))
+        self.assertIsNone(run("", "hí"))  # autocorrect changed it, but it arrived
+        self.assertIsNone(run(None, None))  # the app doesn't share its text, so there's nothing to check
+
+    def test_a_shortcut_lets_go_of_cmd_and_letters_never_carry_it(self):
+        from unittest.mock import patch
+
+        import Quartz
+
+        from screen_intelligence import desk
+
+        sent = []
+        with patch.object(Quartz, "CGEventPost", lambda tap, e: sent.append(Quartz.CGEventGetFlags(e) & Quartz.kCGEventFlagMaskCommand)), \
+                patch.object(desk.time, "sleep"), patch.object(desk, "password_focused", return_value=False):
+            desk.hotkey("cmd+t")
+            self.assertEqual([bool(f) for f in sent], [True, False])
+            sent.clear()
+            desk.natural_type("wt")
+            self.assertEqual([bool(f) for f in sent], [False] * 4)
+
+    def test_a_confirmation_covers_one_step_only(self):
+        from unittest.mock import patch
+
+        from screen_intelligence import desk, desk_do
+
+        with patch.object(desk, "do") as do, patch.object(desk, "jev_start"):
+            self.assertIn("one step", desk_do._run(["click Save; click Send", "--user-confirmed"]))
+            do.assert_called_once_with("open", ["Safari"])
+
     def test_plain_type_and_press_steps_skip_jev(self):
         from unittest.mock import patch
 
         from screen_intelligence import desk, desk_do
 
-        with patch.object(desk, "natural_type") as typed, patch.object(desk, "do") as do:
+        with patch.object(desk, "type_checked", return_value=None) as typed, patch.object(desk, "do") as do:
             self.assertEqual(desk_do.direct('type "hi there"'), "typed 'hi there'")
             self.assertEqual(desk_do.direct("press return"), "pressed return")
             self.assertIsNone(desk_do.direct("click the Save button"))

@@ -103,10 +103,24 @@ Tests (nothing touches the real mouse or the network; CI runs them on macOS; run
 python -m unittest
 ```
 
+## The Mac app
+
+`sh app/build.sh` builds a small floating panel (SwiftUI, macOS 14+) into `~/Applications`. Type what you want; a model
+(Gemini, Claude or Codex through their command-line tools, an API key, or a local Ollama model) looks at a screenshot
+and writes the steps, then the app does them one at a time with `desk do`.
+
+- Steps that look like sending, deleting or paying wait for you to press **Do it**. Each yes covers one step.
+- Escape stops the run. Nothing is typed into password fields.
+- It needs `~/.local/bin/desk` (see Setup) and its own Screen Recording and Accessibility permissions.
+- The screenshot goes to whichever model you pick. Pick an `ollama:` one to keep it on your Mac. Finding things to click
+  still goes through Jev, as in `desk do`.
+
+Test the runner without the panel: `ScreenIntelligence --selftest`, or `--steps "TextEdit" 'press cmd+n' 'type "hi"'`.
+
 ## Also in here: the 2025 prototype
 
 `python -m screen_intelligence "Open Safari and search for the weather in Kingston"` runs the original
-experiment: GPT-4o describes a screenshot, plans steps from a fixed action vocabulary
+experiment (built on GPT-4o, now on newer OpenAI models): the model describes a screenshot, plans steps from a fixed action vocabulary
 (`screen_intelligence/action_list.json`), acts, compares before/after screenshots and replans on failure. It
 needs an OpenAI key and Tesseract (OCR fallback). It's a prototype: coordinates come from a text description of
 the screen, so they're guesses, and which steps ask for confirmation is up to the model. Its pieces are `agent.py`,
