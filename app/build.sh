@@ -42,7 +42,7 @@ PLIST
 
 IDENTITY=$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/ {print $2; exit}')
 if [ -n "$IDENTITY" ]; then
-    codesign --force --deep --sign "$IDENTITY" "$APP_DIR"
+    ~/Projects/letter-icons/glass/apply.sh "Screen Intelligence" "$APP_DIR" "$IDENTITY" || codesign --force --deep --sign "$IDENTITY" "$APP_DIR"
 else
     codesign --force --deep --sign - "$APP_DIR"
 fi
