@@ -27,6 +27,9 @@ enum DeskRunner {
                 try await Task.sleep(for: .seconds(2.5))
                 return .opened("Safari")
             }
+            guard isKnownForm(step) else {
+                return .failed("nothing was done: write it as open app \"Name\", open \"https://...\", click the ..., type \"words in quotes\", press ... or scroll down")
+            }
             if isRisky(step, in: app) && !confirmed { return .needsConfirmation }
             let r = try await ProcessRunner.run(
                 desk, ["do", step, "--one-step", "--app", app, "--steps", "4"] + (confirmed ? ["--user-confirmed"] : []), timeout: 60)
@@ -42,10 +45,18 @@ enum DeskRunner {
         return String((r?.output ?? "").prefix(6000))
     }
 
-    /// `open app "Notes"` -> Notes
+    /// desk guesses at a step it doesn't recognise, by clicking what looks closest. `open "Notes"` once clicked through
+    /// the Dock, so anything that isn't plainly one of these is sent back to be rewritten.
+    static func isKnownForm(_ step: String) -> Bool {
+        step.wholeMatch(of: #/(?is)\s*(((double|right)[- ]?)?click|choose|pick|select|check|uncheck|press|scroll)\s+\S.*/#) != nil
+            || step.wholeMatch(of: #/(?is)\s*type\s+["“].*["”]\.?\s*/#) != nil
+    }
+
+    /// `open app "Notes"` or `open "Notes"` -> Notes
     static func appToOpen(_ step: String) -> String? {
-        guard let m = step.wholeMatch(of: #/(?i)\s*(?:open|launch|switch to)\s+(?:the\s+)?app\s+["“]?([^"”]+?)["”]?\.?\s*/#) else { return nil }
-        return String(m.1)
+        let named = step.wholeMatch(of: #/(?i)\s*(?:open|launch|switch to)\s+(?:the\s+)?app\s+["“]?([^"”]+?)["”]?\.?\s*/#)?.1
+        let quoted = step.wholeMatch(of: #/(?i)\s*(?:open|launch|switch to)\s+["“]([^"”:\/]+)["”]\.?\s*/#)?.1
+        return (named ?? quoted).map(String.init)
     }
 
     /// `open "https://example.com"` -> the address. Only web pages, never files or other apps' links.

@@ -239,14 +239,25 @@ RUN = None  # set by desk train so its scoring can find this run's moves
 
 
 def safari_url():
-    """Safari's front tab URL, or "" if Safari doesn't answer within a second (it doesn't while a menu is open; the
-    default Apple Event wait is two minutes, which stalled desk train for ~90s per dropdown)."""
-    try:
-        out = subprocess.run(["osascript", "-e", 'tell application "Safari" to get URL of current tab of front window'],
-                             capture_output=True, text=True, timeout=1)
-    except subprocess.TimeoutExpired:
+    """Safari's front tab URL, or "" if there's no page or Safari doesn't answer within a second (it doesn't while a menu
+    is open). Read from the window itself, so nobody gets asked to let an app control Safari."""
+    app = ax.front_app("Safari")
+    if not app:
         return ""
-    return out.stdout.strip()
+    safari = ax.AXUIElementCreateApplication(app.processIdentifier())
+    ax.AXUIElementSetMessagingTimeout(safari, 1)
+
+    def page(element, depth=0):
+        if ax.attr(element, "AXRole") == "AXWebArea":
+            return str(ax.attr(element, "AXURL") or "")
+        if depth < 15:
+            for child in ax.attr(element, "AXChildren") or []:
+                if url := page(child, depth + 1):
+                    return url
+        return ""
+
+    window = ax.attr(safari, "AXFocusedWindow") or ax.attr(safari, "AXMainWindow")
+    return page(window) if window else ""
 
 
 def on_page(prefix):

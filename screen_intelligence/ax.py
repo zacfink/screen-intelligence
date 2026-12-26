@@ -7,6 +7,7 @@ from ApplicationServices import (
     AXUIElementCopyAttributeValue,
     AXUIElementCreateApplication,
     AXUIElementSetAttributeValue,
+    AXUIElementSetMessagingTimeout,
     AXValueGetValue,
     kAXValueCGPointType,
     kAXValueCGSizeType,

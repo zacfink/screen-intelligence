@@ -3,6 +3,7 @@ import SwiftUI
 /// One bar, like Spotlight. A line appears under it while it works, and the steps are there if you open them.
 struct PanelView: View {
     static let width: CGFloat = 520
+    static let margin: CGFloat = 36  // empty room around the glass for its shadow
     @Bindable var state: AppState
     @FocusState private var typing: Bool
 
@@ -16,11 +17,21 @@ struct PanelView: View {
             }
         }
         .frame(width: Self.width)
-        .background(PanelBackground())
+        .modifier(Glassy())
         .fixedSize()
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { state.onPanelHeight?($0) }
+        .padding(Self.margin)
         .frame(maxHeight: .infinity, alignment: .top)
-        .onReceive(NotificationCenter.default.publisher(for: .panelShown)) { _ in typing = true }
+        .onAppear { typing = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
+            if $0.object is FloatingPanel { focusBox() }
+        }
+        .onChange(of: state.isRunning) { if !state.isRunning { focusBox() } }  // the box is off during a run, which drops the cursor
+    }
+
+    private func focusBox() {
+        typing = false  // setting true again while it's already true does nothing
+        DispatchQueue.main.async { typing = true }
     }
 
     private var bar: some View {
@@ -57,8 +68,8 @@ struct PanelView: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if state.phase == .confirming {
-                Button("Don't") { state.confirm(false) }
-                Button("Do It") { state.confirm(true) }.buttonStyle(.borderedProminent)
+                Button { state.confirm(false) } label: { Text("Don't  \(Text("N").foregroundStyle(.secondary))") }
+                Button { state.confirm(true) } label: { Text("Do It  \(Text("Y").foregroundStyle(.secondary))") }
             } else if state.isRunning {
                 Text("esc to stop").font(.callout).foregroundStyle(.secondary)
             } else if !state.steps.isEmpty {
@@ -107,7 +118,20 @@ struct PanelView: View {
     }
 }
 
-/// The same frosted material system menus and Spotlight use, light or dark with the Mac.
+/// Liquid Glass, or the frosted look on Macs from before it.
+private struct Glassy: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) {
+            content.clipShape(.rect(cornerRadius: 26, style: .continuous))  // the steps list has square corners
+                .glassEffect(.regular.tint(Color(nsColor: .windowBackgroundColor).opacity(0.45)), in: .rect(cornerRadius: 26, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(.primary.opacity(0.16)))  // glass vanishes on a white page
+        } else {
+            content.background(PanelBackground())
+        }
+    }
+}
+
+/// The same frosted material system menus use, light or dark with the Mac.
 private struct PanelBackground: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
@@ -127,8 +151,4 @@ private struct PanelBackground: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}
-
-extension Notification.Name {
-    static let panelShown = Notification.Name("si.panelShown")
 }

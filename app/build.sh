@@ -34,8 +34,6 @@ cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
     <string>Screen Intelligence captures your screen so your chosen AI model can plan and carry out steps.</string>
-    <key>NSAppleEventsUsageDescription</key>
-    <string>Screen Intelligence opens web pages in Safari for steps that need one.</string>
     <key>NSAccessibilityUsageDescription</key>
     <string>Screen Intelligence uses Accessibility to find UI elements, avoid password fields, and perform clicks and typing.</string>
 </dict>

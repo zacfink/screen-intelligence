@@ -15,7 +15,10 @@ enum Phase: Equatable {
 final class AppState {
     var request = ""
     private(set) var phase: Phase = .idle {
-        didSet { if phase != oldValue { onPhaseChanged?(phase) } }
+        didSet {
+            if phase == .confirming { quietSince = .now }
+            if phase != oldValue { onPhaseChanged?(phase) }
+        }
     }
     private(set) var steps: [Step] = []
     private(set) var message = ""  // the one line under the box
@@ -123,6 +126,22 @@ final class AppState {
         async let elements = DeskRunner.elements(of: name)
         async let picture = Screen.capture(front)
         return try await Agent.Look(app: name, elements: elements, jpeg: picture)
+    }
+
+    @ObservationIgnored private var quietSince = Date.distantFuture
+
+    /// Y or N while it's asking. A key counts only after a short pause, so words meant for another app can't say yes.
+    func answerKey(_ key: String, isRepeat: Bool = false, at now: Date = .now) -> Bool {
+        guard phase == .confirming else { return false }
+        let pause = now.timeIntervalSince(quietSince)
+        quietSince = now
+        if let yes = Self.answer(key, after: pause, isRepeat: isRepeat) { confirm(yes) }
+        return true
+    }
+
+    nonisolated static func answer(_ key: String, after pause: TimeInterval, isRepeat: Bool) -> Bool? {
+        guard pause > 0.8, !isRepeat else { return nil }
+        return ["y": true, "n": false][key]
     }
 
     func confirm(_ yes: Bool) {

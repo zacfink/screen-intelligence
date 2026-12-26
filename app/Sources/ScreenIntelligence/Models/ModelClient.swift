@@ -33,7 +33,7 @@ enum ModelProvider: String, CaseIterable, Identifiable {
         case "gemp": "Gemini, smarter and slower"
         case "claude": "Claude"
         case "codex": "Codex"
-        case "ollama:qwen3.5:4b": "Local model (nothing sent to a chat model)"
+        case "ollama:qwen3.5:4b": "Offline, small jobs only"
         default: model
         }
     }

@@ -97,7 +97,7 @@ final class Agent {
                         try Task.checkCancellation()
                         if !confirmed {
                             steps[i].status = .failed
-                            onChange(steps, false)
+                            onChange(steps, true)  // not acting: that would hand the keyboard away
                             return .stopped("OK, I left that. Everything before it is done.")
                         }
                     case .needsConfirmation:

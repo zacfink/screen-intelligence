@@ -65,6 +65,13 @@ enum SelfTest {
 
         check(DeskRunner.appToOpen("Open the app “TextEdit”.") == "TextEdit" && DeskRunner.appToOpen("open app Notes") == "Notes", "app names")
         check(DeskRunner.appToOpen("click Open") == nil, "a click is not an app")
+        check(DeskRunner.appToOpen(#"open "Notes""#) == "Notes", "an app by its name alone")
+        for good in ["click the Save button", "double-click report", "type \"a\nb\"", "press cmd+n", "scroll down", #"choose "Resume""#] {
+            check(DeskRunner.isKnownForm(good), "known: \(good)")
+        }
+        for vague in ["type TextEdit", "open the File menu", "make a haiku", "Notes", "click"] {
+            check(!DeskRunner.isKnownForm(vague), "sent back: \(vague)")
+        }
         check(DeskRunner.pageToOpen(#"open "https://a.com/?q=b""#) == "https://a.com/?q=b", "web pages")
         check(DeskRunner.pageToOpen(#"open "file:///etc/hosts""#) == nil, "only web pages")
         for step in ["Click the Send button", "press cmd+return", "press cmd + delete", "click \"Don't Save\"", "press cmd+q", "press cmd+w", "click Empty Trash"] {
@@ -77,6 +84,12 @@ enum SelfTest {
         check(DeskRunner.parse("1. x → clicked\ndone: 1 steps in 1 moves\nnow: Notes") == .done, "desk done")
         check(DeskRunner.parse("Stopped before step 1 (x): it looks like sending/submitting/deleting (risky 0.90)") == .needsConfirmation, "desk asks")
         check(DeskRunner.parse("Step 1 (click (a) b) failed: no such thing\nnow: Notes\n  # done: hi") == .failed("no such thing"), "desk failed")
+
+        check(Screen.blank.count > 100, "a blank picture when there's no window")
+
+        let answers = [("y", 1, false), ("n", 1, false), ("y", 0.2, false), ("y", 1, true), ("a", 1, false), ("\r", 1, false)]
+            .map { AppState.answer($0.0, after: $0.1, isRepeat: $0.2) }
+        check(answers == [true, false, nil, nil, nil, nil], "only a deliberate Y says yes")
 
         let slow = Date.now
         do { _ = try await ProcessRunner.run("/bin/sleep", ["5"], timeout: 0.3); check(false, "timeout") } catch {

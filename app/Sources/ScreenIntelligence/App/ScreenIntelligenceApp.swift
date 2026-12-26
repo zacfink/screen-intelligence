@@ -46,9 +46,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         state.onPhaseChanged = { [weak panel] in panel?.phaseChanged($0) }
         hotkeys.onSummonToggle = { [weak panel] in panel?.toggle() }
         hotkeys.onEscape = { [weak self] in self?.escape() ?? false }
+        hotkeys.onKey = { [weak self, weak panel] event in
+            guard let self, let panel, panel.window.isKeyWindow else { return false }
+            if event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "," {
+                self.openSettings()  // the menu bar icon can be hidden when the bar is full
+                return true
+            }
+            guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
+            return self.state.answerKey(event.charactersIgnoringModifiers?.lowercased() ?? "", isRepeat: event.isARepeat)
+        }
         hotkeys.start(shortcut: state.shortcut)
 
-        permissions.allGranted ? panel.show() : openSettings()
+        guard permissions.allGranted else { return openSettings() }
+        // macOS is still moving the keyboard around while an app launches; asking too early gets a panel you can't type in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { panel.show() }
     }
 
     /// Opening the app again (Finder, Spotlight) brings the panel back.
@@ -79,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.center()
             settings = window
         }
+        if !state.isRunning { panel?.window.orderOut(nil) }  // it would cover Settings
         settings?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }

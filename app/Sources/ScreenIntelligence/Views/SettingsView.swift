@@ -38,6 +38,8 @@ struct SettingsView: View {
                 Text("Model")
             } footer: {
                 Text("The model gets your request and a picture of the app you're using, not the rest of the screen. Finding what to click uses Jev, which sees the whole screen.")
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .foregroundStyle(.secondary)
             }
 

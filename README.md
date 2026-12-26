@@ -105,18 +105,20 @@ python -m unittest
 
 ## The Mac app
 
-`sh app/build.sh` builds a small floating panel (SwiftUI, macOS 14+) into `~/Applications`. Type what you want; a model
-(Gemini, Claude or Codex through their command-line tools, an API key, or a local Ollama model) looks at a screenshot
-and writes the steps, then the app does them one at a time with `desk do`.
+`sh app/build.sh` builds one small glass bar (SwiftUI, macOS 14+) into `~/Applications`. Press ctrl+option+space, say what
+you want ("find out how tall the CN Tower is and put it in a note"), press Return. It works in a loop: look at the app
+you're using, do a few steps with `desk do`, look again, and change course if something failed.
 
-- Steps that look like sending, deleting or paying wait for you to press **Do it**. Each yes covers one step.
-- Escape stops the run. Nothing is typed into password fields.
-- It needs `~/.local/bin/desk` (see Setup) and its own Screen Recording and Accessibility permissions. On macOS 27, Accessibility is under Privacy &
-  Security > System & App Protection Override: press +, then pick the app.
-- The screenshot goes to whichever model you pick. Pick an `ollama:` one to keep it on your Mac. Finding things to click
-  still goes through Jev, as in `desk do`.
+- Anything that looks like sending, deleting, submitting or paying asks first: **Y** does it, **N** doesn't. Each yes covers one step.
+- Escape stops it. Nothing is typed into password fields. In a terminal, every command asks first.
+- The model is Gemini, Claude or Codex through their command-line tools, an API key, or a local Ollama model. They only
+  look and answer: their own tools are off, so every action goes through the rules above.
+- The model gets a picture of the app you're using, not the whole screen. An `ollama:` one keeps that on your Mac, but the small ones only manage simple jobs.
+  Finding what to click still goes through Jev, which sees the whole screen, as in `desk do`.
+- It needs `~/.local/bin/desk` (see Setup) and its own Screen Recording and Accessibility permissions. On macOS 27,
+  Accessibility is under Privacy & Security > System & App Protection Override: press +, then pick the app. Cmd+, in the bar opens Settings.
 
-Test the runner without the panel: `ScreenIntelligence --selftest`, or `--steps "TextEdit" 'press cmd+n' 'type "hi"'`.
+Test it without the bar: `ScreenIntelligence --selftest`, or `--ask "what you want"` (it answers no to every question).
 
 ## Also in here: the 2025 prototype
 

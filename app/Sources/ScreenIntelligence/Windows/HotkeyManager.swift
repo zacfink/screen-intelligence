@@ -55,6 +55,7 @@ final class HotkeyManager {
 
     var onSummonToggle: (() -> Void)?
     var onEscape: (() -> Bool)? // returns true if Escape was consumed
+    var onKey: ((NSEvent) -> Bool)? // any other key while the panel has the keyboard; true if consumed
 
     private static let hotKeySignature: OSType = 0x53494E54 // "SINT"
     private static let hotKeyID: UInt32 = 1
@@ -156,7 +157,7 @@ final class HotkeyManager {
         }
         if localEscMonitor == nil {
             localEscMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard event.keyCode == UInt16(kVK_Escape) else { return event }
+                guard event.keyCode == UInt16(kVK_Escape) else { return self?.onKey?(event) == true ? nil : event }
                 if let consumed = self?.onEscape?(), consumed {
                     return nil
                 }
