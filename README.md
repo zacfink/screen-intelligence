@@ -2,6 +2,8 @@
 
 # Screen Intelligence
 
+**Alpha:** it works, but it's rough and features may be missing.
+
 Hands and eyes for an AI on a Mac. It reads the screen, clicks, types and fills in forms. When it gets to Submit, it stops and asks you.
 
 That's it above, in real time. It has also filled in a real internship application, uploads included, and left Submit to me.
