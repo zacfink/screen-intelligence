@@ -23,7 +23,8 @@ class Run(unittest.TestCase):
         self.desk = desk
         # hotkey posts real Quartz key events, so it has to be stubbed too or the tests type on the real screen
         for target in (patch.object(desk, "pyautogui"), patch.object(desk, "hotkey"), patch.object(desk.time, "sleep"),
-                       patch.object(desk, "subprocess")):
+                       patch.object(desk, "subprocess"), patch.object(desk, "grab", lambda display: desk.pyautogui.screenshot()),
+                       patch.object(desk, "display_at", lambda x, y: (1, 0, 0, desk.pyautogui.size()[0]))):
             self.addCleanup(target.stop)
             setattr(self, target.attribute, target.start())
         self.pyautogui.position.return_value = (0, 0)  # glide reads where the mouse starts
@@ -422,3 +423,67 @@ class Js(unittest.TestCase):
     def test_gone_element_asks_for_a_fresh_read(self):
         self.js.side_effect = ["gone"]
         self.assertIn("desk js read", self.m.click(3))
+
+
+class SecondMonitor(unittest.TestCase):
+    def test_a_click_on_the_left_monitor_is_checked_on_that_monitor(self):
+        from unittest.mock import patch
+
+        from PIL import Image, ImageDraw
+
+        from screen_intelligence import desk
+
+        plain = Image.new("RGB", (1440, 900), "white")
+        window = {"X": -1340, "Y": -800, "Width": 400, "Height": 300, "id": 1}  # 100, 100 on a display at -1440, -900
+        for spot, expected in (((200, 200, 400, 300), True), ((800, 600, 1000, 700), False)):  # in the window, outside it
+            after = plain.copy()
+            ImageDraw.Draw(after).rectangle(spot, fill="black")
+            shots = iter([plain])
+            with patch.object(desk, "pyautogui"), patch.object(desk, "glide"), patch.object(desk.time, "sleep"), \
+                    patch.object(desk, "window_at", return_value=window), patch.object(desk, "CHANGE_WAIT", 0.1), \
+                    patch.object(desk, "display_at", return_value=(3, -1440, -900, 1440)), \
+                    patch.object(desk, "grab", side_effect=lambda display: next(shots, after)):
+                self.assertEqual(desk.click(-1000, -600, "left"), expected)
+
+
+class ClickLabel(unittest.TestCase):
+    def click(self, args, *looks):
+        """Click by label against a fake window; each `look` is what one read of it finds (the last one repeats)."""
+        from unittest.mock import MagicMock, patch
+
+        from screen_intelligence import ax, desk
+
+        looks = [[{"role": r, "text": t, "x": x, "y": 0} for r, t, x in look] for look in looks]
+        reads, app = iter(looks), MagicMock()
+        app.processIdentifier.return_value = 1
+        with patch.object(ax, "elements", side_effect=lambda *a, **k: (app, "", next(reads, looks[-1]))), \
+                patch.object(ax, "bring_to_front"), patch.object(desk, "click", return_value=True) as click, \
+                patch.object(desk, "LABEL_WAIT", 0.3), patch.object(desk, "UI"):
+            return desk.click_label(args), click.call_args and click.call_args.args
+
+    def test_numbers_and_element_ids_are_not_labels(self):
+        from screen_intelligence.desk import is_label
+
+        for args in (["@"], ["#4"], ["300", "200"], ["300", "200", "right"], []):
+            self.assertFalse(is_label(args), args)
+        for args in (["Save"], ["5"], ["5", "Calculator"], ["#general", "Discord"]):
+            self.assertTrue(is_label(args), args)
+
+    def test_whole_label_beats_partial_and_a_button_beats_text(self):
+        window = [("text", "Save", 1), ("button", "Save as", 2), ("button", "Save", 3)]
+        self.assertEqual(self.click(["save"], window), (None, (3, 0, "left")))
+        self.assertEqual(self.click(["save as", "right"], window), (None, (2, 0, "right")))
+
+    def test_two_matches_click_neither(self):
+        problem, clicked = self.click(["Edit"], [("button", "Edit", 1), ("button", "Edit", 2)])
+        self.assertIn("2 match", problem)
+        self.assertIsNone(clicked)
+
+    def test_risky_label_needs_the_flag(self):
+        window = [("button", "Delete note", 1)]
+        self.assertIsNone(self.click(["Delete note"], window)[1])
+        self.assertEqual(self.click(["Delete note", "--allow-risky"], window)[1], (1, 0, "left"))
+
+    def test_waits_for_it_to_appear_and_stop_moving(self):
+        self.assertEqual(self.click(["OK"], [], [("button", "OK", 1)], [("button", "OK", 9)])[1], (9, 0, "left"))
+        self.assertIn("no 'OK'", self.click(["OK"], [])[0])
