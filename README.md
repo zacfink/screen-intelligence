@@ -37,18 +37,16 @@ Misses come with low confidence (~0.1 vs ~0.8 for hits), so `find` refuses to cl
 
 ## How it works
 
-```
-Claude Code ── writes a plan ──▶ desk do "Click Upload, then choose "Resume", then attach "/path/cv.pdf""
-                                    │
-          for each step:            ▼
-          plain step? (type, press, choose, attach, open) ──▶ just do it, no model call
-          otherwise: screenshot + accessibility tree ──▶ Jev ──▶ which move, which element / where
-                                    │
-                                    ▼
-          click / key / type ──▶ did the screen change? done? risky? ──▶ next step
-                                    │
-                                    ▼
-          ~20-line text report of the page ──▶ back to Claude for "now what"
+```mermaid
+flowchart TD
+  c["Claude Code writes a plan<br/>desk do 'Click Upload, then choose Resume, then ...'"] --> step{"Next step: plain?<br/>type, press, choose, attach, open"}
+  step -- yes --> act["Click, key or type"]
+  step -- no --> look["Screenshot + accessibility tree"] --> jev["Jev picks the move and where"] --> risky{"Risky or unsure?"}
+  risky -- yes --> stop(["Stop and ask"])
+  risky -- no --> act
+  act --> check["Did the screen change? Done?"]
+  check -- more steps --> step
+  check -- done --> report["~20-line text report of the page"] --> c
 ```
 
 - **Accessibility first.** `desk ui` reads an app's buttons, fields and labels as text (exact and free). Pixels
@@ -93,8 +91,8 @@ macOS only. It's set up for my machine, so expect to adjust paths:
   example `linkedin.com`) to pin `desk js` to a matching tab when other Safari windows are open. The match is
   against the current tab URL; clear the variable to return to the front tab.
 - `bin/desk` runs it from anywhere: `ln -s "$PWD/bin/desk" ~/.local/bin/desk`, and set `DESK_PYTHON` to the Python
-  that has `requirements.txt` installed. (My own launcher also shows a notification and waits 3 seconds before
-  taking the mouse after 5 idle minutes; that part isn't in the repo.)
+  that has `requirements.txt` installed. After 5 idle minutes it shows a notification and
+  waits 3 seconds before taking the mouse.
 - Grant Screen Recording and Accessibility to whatever runs it (for Claude Code: `ClaudeCode.app`).
 
 Tests (nothing touches the real mouse or the network; CI runs them on macOS; run from the repo root):
