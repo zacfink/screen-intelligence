@@ -1,53 +1,39 @@
+![A form with every control outlined and numbered. Four are yellow. Submit is red, marked "stops and asks first"](docs/cover.png)
+
 # Screen Intelligence
+
+Hands and eyes for an AI on a Mac. It can read what's on screen, click, type and fill in forms. When it gets to Submit, it stops and waits for a person.
 
 [![tests](https://github.com/zacfink/screen-intelligence/actions/workflows/tests.yml/badge.svg)](https://github.com/zacfink/screen-intelligence/actions/workflows/tests.yml)
 
-Lets an AI agent use a Mac: see the screen, click, type, fill in forms. The main tool is `desk`, a command-line
-"hands and eyes" for [Claude Code](https://claude.com/claude-code). Claude plans the work, and a small, fast
-decision model, [Jev](https://typesafe.ai) by TypeSafe, does the looking and clicking. So Claude only decides
-"now what?" between batches instead of reading a screenshot before every click.
+The tool is a command called `desk`. [Claude Code](https://claude.com/claude-code) decides what should happen. A small, fast model, [Jev](https://typesafe.ai) by TypeSafe, does the looking and clicking. It has filled in a real internship application (the search, three uploads, the document package) and left Submit to me.
 
-In use, it filled in a real internship application (posting search, three file uploads, document package) and
-stopped before Submit, which it leaves to a person.
+![desk working through nine steps on a test page in real time](docs/desk-demo.gif)
 
-![20 overlapping Safari windows being dragged one by one into a 4 by 5 grid](docs/desk-grid.gif)
+*Real time, nine steps: type a search, pick "Resume" from a dropdown, then click Save, the star, Share and the tiny ? button.*
 
-*20 messy Safari windows tidied into a grid with `desk drag`, the real mouse doing every move (20x speed). A short
-script works out each window's cell; desk does the dragging.*
+## See
 
-![desk do typing into a search box, picking from a dropdown and clicking four buttons on a test page](docs/desk-demo.gif)
+It reads an app's buttons, fields and labels as text first, which is exact and free. If the app draws its own pixels, Jev looks at the screen instead.
 
-*`desk do` running a 9-step plan in real time: type a search, pick "Resume" from a dropdown, then click Save, the
-star icon, Share and the tiny ? button. Every step landed.*
+```
+$ desk see "Did the form submit?"      a yes or no, as a probability
+$ desk find "the blue Submit button"   where it is
+```
 
-## How fast and how accurate
+A yes or no costs about 10 tokens. A screenshot costs about 1,200.
 
-Measured with `desk demo` and `desk train` (a test page of 12 buttons, big to tiny icons, in random places):
-
-| | |
-|---|---|
-| Find a button from pixels (`desk find`) | 47 of 48 hit, ~0.6 s each |
-| Click a button chosen from the accessibility tree | 39 of 39 right |
-| One step of an agent run (`desk do`) | ~1.2 s per click, typing ~100 wpm |
-| Yes/no question about the screen (`desk see`) | ~1 s, ~10 tokens instead of a ~1,200-token screenshot |
-| The same `desk find` again within 20 s, screen unchanged | ~0.6 s instead of ~1.25 s (remembered, no Jev) |
-| Find a button with a local model, no cloud (`desk demo local`, qwen3.5:4b via Ollama, M3 Pro) | 12 of 12 hit, ~3.5 s each |
-
-Misses come with low confidence (~0.1 vs ~0.8 for hits), so `find` refuses to click under 0.6.
-
-## How it works
+## Decide
 
 ```mermaid
-flowchart TD
-  c["Claude Code writes a plan<br/>desk do 'Click Upload, then choose Resume, then ...'"] --> step{"Next step: plain?<br/>type, press, choose, attach, open"}
-  step -- yes --> act["Click, key or type"]
-  step -- no --> look["Screenshot + accessibility tree"] --> jev["Jev picks the move and where"] --> risky{"Risky or unsure?"}
-  risky -- yes --> stop(["Stop and ask"])
-  risky -- no --> act
-  act --> check["Did the screen change? Done?"]
-  check -- more steps --> step
-  check -- done --> report["~20-line text report of the page"] --> c
+flowchart LR
+  plan(["Claude Code<br/>writes a plan"]) --> look["Jev finds<br/>the next thing"] --> ask{"Risky<br/>or unsure?"}
+  ask -- no --> act["Click or type,<br/>check it changed"] -- next step --> look
+  ask -- yes --> stop(["Stop and ask"])
+  act -- done --> report["Short text report"] --> plan
 ```
+
+Plain steps, like typing or pressing a key, skip the looking.
 
 - **Accessibility first.** `desk ui` reads an app's buttons, fields and labels as text (exact and free). Pixels
   (`desk find`, Jev's Box question) are the fallback for apps that draw their own UI, and when a label points
@@ -61,7 +47,7 @@ flowchart TD
   move the mouse or switch apps, refuses unsure clicks, and can be pinned to one page (`--only-url`) so practice
   runs can't touch a real tab. Slam the mouse into a screen corner to abort anything (pyautogui's fail-safe).
 
-## Commands
+## Do
 
 ```bash
 desk ui [--find TEXT] [App]          # the window's buttons, fields and labels as numbered lines
@@ -78,9 +64,24 @@ desk demo [jev|ui|js|local]          # scored test page of random buttons (local
 desk train [N]                       # N random practice tasks on the demo page, every move scored
 ```
 
-`docs/desk.md` explains the batching and change-checking in more detail.
+[docs/desk.md](docs/desk.md) explains batching and how it checks that a click did something.
 
-## Setup
+## How good is it?
+
+Measured with `desk demo` and `desk train`, a test page of 12 buttons, from big to tiny, in random places.
+
+| | |
+|---|---|
+| Find a button from pixels (`desk find`) | 47 of 48 hit, ~0.6 s each |
+| Click a button chosen from the accessibility tree | 39 of 39 right |
+| One step of an agent run (`desk do`) | ~1.2 s per click, typing ~100 wpm |
+| Yes/no question about the screen (`desk see`) | ~1 s, ~10 tokens instead of a ~1,200-token screenshot |
+| The same `desk find` again within 20 s, screen unchanged | ~0.6 s instead of ~1.25 s (remembered, no Jev) |
+| Find a button with a local model, no cloud (`desk demo local`, qwen3.5:4b via Ollama, M3 Pro) | 12 of 12 hit, ~3.5 s each |
+
+It knows when it's wrong. Misses come with low confidence (about 0.1, against 0.8 for hits), so `find` refuses to click under 0.6.
+
+## Set it up
 
 macOS only. It's set up for my machine, so expect to adjust paths:
 
@@ -101,7 +102,7 @@ Tests (nothing touches the real mouse or the network; CI runs them on macOS; run
 python -m unittest
 ```
 
-## The Mac app
+## Or skip the terminal
 
 `sh app/build.sh` builds one small glass bar (SwiftUI, macOS 14+) into `~/Applications`. Press ctrl+option+space, say what
 you want ("find out how tall the CN Tower is and put it in a note"), press Return. It works in a loop: look at the app
@@ -113,12 +114,12 @@ you're using, do a few steps with `desk do`, look again, and change course if so
   look and answer: their own tools are off, so every action goes through the rules above.
 - The model gets a picture of the app you're using, not the whole screen. An `ollama:` one keeps that on your Mac, but the small ones only manage simple jobs.
   Finding what to click still goes through Jev, which sees the whole screen, as in `desk do`.
-- It needs `~/.local/bin/desk` (see Setup) and its own Screen Recording and Accessibility permissions. On macOS 27,
+- It needs `~/.local/bin/desk` (see [Set it up](#set-it-up)) and its own Screen Recording and Accessibility permissions. On macOS 27,
   Accessibility is under Privacy & Security > System & App Protection Override: press +, then pick the app. Cmd+, in the bar opens Settings.
 
 Test it without the bar: `ScreenIntelligence --selftest`, or `--ask "what you want"` (it answers no to every question).
 
-## Also in here: the 2025 prototype
+## Where it started
 
 `python -m screen_intelligence "Open Safari and search for the weather in Kingston"` runs the original
 experiment (built on GPT-4o, now on newer OpenAI models): the model describes a screenshot, plans steps from a fixed action vocabulary
