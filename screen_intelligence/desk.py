@@ -11,6 +11,9 @@
                               A find is remembered for 20s (runtime/desk-memory.json): the same find again, with the
                               same app in front and the target's window unchanged, skips Jev. Any act forgets it.
   Act:
+    desk click "Save" [right|double] [App]   click the button, link or field with that label. Waits up to 3s for it to
+                              appear, so no `ui` or sleep first. Whole label wins over part of one; if several match
+                              it lists them for `click #N`. Refuses send/submit/delete/pay labels without --allow-risky
     desk click #N             click element N from the last `ui`
     desk click @              click what the last `find` found
     desk click X Y [right|double]   click at (X, Y) in the last screenshot's pixels
@@ -58,6 +61,7 @@
 import base64
 import io
 import json
+import re
 import shlex
 from pathlib import Path
 import subprocess
@@ -105,7 +109,9 @@ KEYS = {
 CLICKABLE = {"button", "link", "field", "textarea", "search", "checkbox", "radio", "popup", "combo", "menu", "tab",
              "slider", "item"}
 UI_LINES = 80  # a dense page lists hundreds; past this a screenshot is cheaper
+LABEL_WAIT = 3  # seconds a click by label waits for it to appear
 CHANGE_WAIT = 1.5  # seconds a click gets to visibly change the screen
+SETTLE = 0.15  # seconds for a hover or press highlight to finish, so it isn't taken for a change
 CHANGED_PIXELS = 40  # pixels (640-wide grey frame) that must differ; a blinking text caret is ~15, an opened form thousands
 NEAR = 20  # points each side of the click: a small change here (a checkbox tick) counts even when the window check misses it
 NEAR_PIXELS = 30  # changed pixels near the click (2 per point); a tick mark is ~80
@@ -139,6 +145,52 @@ def point(args):
     return to_screen(float(args[0]), float(args[1]), load(SCALE, "shot")), args[2:]
 
 
+def is_label(args):
+    """`click "Save"` or `click 5 Calculator`, as opposed to `click @`, `click #4` and `click 300 200`."""
+    number = r"-?[\d.]+"
+    return bool(args) and args[0] != "@" and not re.fullmatch(r"#\d+", args[0]) and not (
+        len(args) > 1 and re.fullmatch(number, args[0]) and re.fullmatch(number, args[1]))
+
+
+def matching(text, found):
+    """The elements a label means: whole-label matches first, then partial; clickable ones first, then plain text."""
+    text = text.lower()
+    for clickable in (True, False):
+        pool = [e for e in found if (e["role"] in CLICKABLE) == clickable]
+        for hits in ([e for e in pool if e["text"].lower() == text], [e for e in pool if text in e["text"].lower()]):
+            if hits:
+                return hits
+    return []
+
+
+def click_label(args):
+    from . import ax
+    from .desk_js import RISKY
+
+    risky = "--allow-risky" in args
+    text, *rest = [a for a in args if a != "--allow-risky"]
+    kind = rest.pop(0) if rest and rest[0] in ("left", "right", "double") else "left"
+    deadline, last, waited = time.time() + LABEL_WAIT, None, False
+    while True:
+        app, _, found = ax.elements(" ".join(rest) or None, repeats=True)
+        hits = matching(text, found)
+        if hits and (not waited or hits == last):  # one that just appeared may still be sliding in: wait till it's still
+            break
+        if time.time() > deadline:
+            return f"no {text!r} in {app.localizedName()}" if not hits else f"{text!r} never stopped moving"
+        waited, last = True, hits
+        time.sleep(0.05)
+    if len(hits) > 1:
+        UI.write_text(json.dumps({"pid": app.processIdentifier(), "elements": hits}))
+        return f"{len(hits)} match {text!r}, so pick one with click #N: " + ", ".join(
+            f"#{i} {e['role']} {e['text']!r} at {e['x']},{e['y']}" for i, e in enumerate(hits[:10], 1))
+    e = hits[0]
+    if RISKY.search(e["text"]) and not risky and kind != "right":
+        return f"{e['text']!r} looks like send/submit/delete/pay. Ask Zac, then add --allow-risky"
+    ax.bring_to_front(app.processIdentifier())
+    return None if click(e["x"], e["y"], kind) else "click changed nothing on screen"
+
+
 def window_at(x, y):
     """Bounds (screen points) of the topmost app window under (x, y), or None (desktop, Dock, menu bar)."""
     import Quartz
@@ -151,12 +203,13 @@ def window_at(x, y):
     return None
 
 
-def frame(bounds=None, image=None):
+def frame(bounds=None, image=None, width=None):
     """A small grey screenshot for change checks. Only the clicked window counts, so a busy terminal next to it
-    doesn't look like a change; with no window, the whole screen minus the menu bar (clock, status icons)."""
+    doesn't look like a change; with no window, the whole screen minus the menu bar (clock, status icons).
+    width: of the captured display in screen points, when it isn't the main one."""
     image = (image or pyautogui.screenshot()).convert("L")
     if bounds:
-        k = image.width / pyautogui.size()[0]  # screenshot pixels per screen point
+        k = image.width / (width or pyautogui.size()[0])  # screenshot pixels per screen point
         image = image.crop(tuple(round(v * k) for v in (bounds["X"], bounds["Y"], bounds["X"] + bounds["Width"], bounds["Y"] + bounds["Height"])))
     else:
         image.paste(0, (0, 0, image.width, round(image.height * 0.04)))
@@ -172,9 +225,33 @@ def changed(before, after):
     return diff.histogram()[255] >= CHANGED_PIXELS
 
 
-def around(x, y, image):
+def display_at(x, y):
+    """The display showing (x, y): its id, left, top and width in screen points. The external monitor counts too."""
+    import Quartz
+
+    _, ids, n = Quartz.CGGetDisplaysWithPoint((x, y), 1, None, None)
+    display = ids[0] if n else Quartz.CGMainDisplayID()
+    b = Quartz.CGDisplayBounds(display)
+    return display, b.origin.x, b.origin.y, b.size.width
+
+
+def grab(display):
+    """One display, captured in this process: ~0.03s, where pyautogui starts `screencapture`, takes ~0.33s and only
+    sees the main one."""
+    import Quartz
+    from PIL import Image
+
+    image = Quartz.CGDisplayCreateImage(display)
+    if image is None:
+        sys.exit("macOS wouldn't capture the screen: check Screen Recording permission.")
+    size = Quartz.CGImageGetWidth(image), Quartz.CGImageGetHeight(image)
+    data = bytes(Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image)))
+    return Image.frombuffer("RGB", size, data, "raw", "BGRX", Quartz.CGImageGetBytesPerRow(image), 1)
+
+
+def around(x, y, image, width):
     """A grey close-up of the NEAR points around (x, y), at 2 pixels per point whatever the display's scale."""
-    k = image.width / pyautogui.size()[0]  # screenshot pixels per screen point
+    k = image.width / width  # screenshot pixels per screen point
     box = tuple(round(v * k) for v in (x - NEAR, y - NEAR, x + NEAR, y + NEAR))
     return image.convert("L").crop(box).resize((4 * NEAR, 4 * NEAR))
 
@@ -281,21 +358,28 @@ def click(x, y, kind):
     """Click, then report whether the screen changed: the whole window, or a small settled mark right at the click
     (a checkbox tick). The mouse moves first so hover effects don't count."""
     glide(x, y)
-    time.sleep(0.05)
+    time.sleep(SETTLE)  # the hover effect
     bounds = window_at(x, y)
-    shot = pyautogui.screenshot()
-    before, near = frame(bounds, shot), around(x, y, shot)
+    display, left, top, width = display_at(x, y)
+    if bounds:  # from here on, measured from this display's own corner
+        bounds = bounds | {"X": bounds["X"] - left, "Y": bounds["Y"] - top}
+
+    def look():
+        shot = grab(display)
+        return frame(bounds, shot, width), around(x - left, y - top, shot, width)
+
+    before, near = look()
     if kind == "double":
         pyautogui.doubleClick(x, y)
     else:
         pyautogui.click(x, y, button=kind)
     deadline = time.time() + CHANGE_WAIT
     last = None
+    time.sleep(SETTLE)  # the pressed-button flash
     while time.time() < deadline:
-        time.sleep(0.03)
-        shot = pyautogui.screenshot()
-        now = around(x, y, shot)
-        if changed(before, frame(bounds, shot)) or near_changed(near, now, last):
+        time.sleep(0.05)
+        window, now = look()
+        if changed(before, window) or near_changed(near, now, last):
             return True
         last = now
     return False
@@ -662,7 +746,7 @@ def until(args):
         if bool(hits) != gone:
             print(f"{'gone' if gone else 'found'}: {hits[0]['role']} {hits[0]['text']!r}" if hits else "gone")
             return
-        time.sleep(min(2, timeout / 6))
+        time.sleep(min(2, timeout / 30))  # expect (3s) looks every 0.1s, a long hand-off every 2s
     sys.exit(f"Timed out after {timeout:.0f}s waiting for {words[0]!r} to {'go' if gone else 'appear'}.")
 
 
@@ -709,6 +793,8 @@ def do(command, args):
             from . import desk_demo
 
             desk_demo.run(args)
+        case "click" if is_label(args):
+            return click_label(args)
         case "click":
             (x, y), rest = point(args)
             if not click(x, y, rest[0] if rest else "left"):
